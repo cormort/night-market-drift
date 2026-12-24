@@ -50,7 +50,15 @@ export function makeSfx(ac, out = ac.destination) {
   const eng = ac.createGain(), low = ac.createBiquadFilter(), osc = [['sawtooth', 1, .5], ['sawtooth', 1.012, .5], ['triangle', .5, .9]].map(([type, r, v]) => { const o = ac.createOscillator(), g = ac.createGain(); o.type = type; g.gain.value = v; o.connect(g).connect(low); o.start(); return [o, r]; });
   low.Q.value = .5; eng.gain.value = 0; low.connect(eng).connect(lim);
   const tyre = ac.createGain(), src = ac.createBufferSource(), band = ac.createBiquadFilter(); src.buffer = hiss; src.loop = true; band.type = 'bandpass'; band.Q.value = 2.2; tyre.gain.value = 0; src.connect(band).connect(tyre).connect(lim); src.start();
+  // 環境音:風、雨、海浪,三條循環噪音,長度錯開才聽不出重複
+  const bed = (sec, type, f, Q) => { const s = ac.createBufferSource(), b = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = buf(sec, () => Math.random()*2-1); s.loop = true; b.type = type; b.frequency.value = f; b.Q.value = Q; g.gain.value = 0; s.connect(b).connect(g).connect(lim); s.start(); return { f: b.frequency, g: g.gain }; };
+  const wind = bed(3.7, 'bandpass', 380, 1.1), rain = bed(2.9, 'highpass', 2600, .3), sea = bed(4.3, 'lowpass', 600, .4);
   return {
+    ambience(w, r, s) {                                // 各 0–1;風越強音調越高,海浪慢慢起伏
+      const n = ac.currentTime, sway = .8+.2*Math.sin(n*.9)*Math.sin(n*.37+1);
+      wind.g.setTargetAtTime(.4*w*sway, n, .25); wind.f.setTargetAtTime(300+420*w*sway, n, .3); rain.g.setTargetAtTime(.038*r, n, .4);
+      sea.g.setTargetAtTime(.34*s*(.6+.4*Math.sin(n*.75)), n, .2);
+    },
     play(name, vol = 1, arg) { loud = vol*(TRIM[name] ?? 1); if (vol > .03) S[name](arg); },
     drive(v, boost, drift) {                           // 每格更新;三段變速,升檔時音高會掉一下
       const n = ac.currentTime, s = Math.min(1.3, Math.abs(v)/35), gear = s < .32 ? 0 : s < .66 ? 1 : 2, f = 52 + 58*(s - gear*.17) + (boost ? 14 : 0);
@@ -58,7 +66,7 @@ export function makeSfx(ac, out = ac.destination) {
       low.frequency.setTargetAtTime(240+420*s+(boost ? 500 : 0), n, .08); eng.gain.setTargetAtTime(.032+.014*s, n, .1);
       tyre.gain.setTargetAtTime(drift ? .1 : 0, n, drift ? .05 : .09); band.frequency.setTargetAtTime(950+350*s, n, .1);
     },
-    stop() { for (const g of [eng, tyre]) g.gain.setTargetAtTime(0, ac.currentTime, .08); },
+    stop() { for (const g of [eng.gain, tyre.gain, wind.g, rain.g, sea.g]) g.setTargetAtTime(0, ac.currentTime, .08); },
     names: Object.keys(S),
   };
 }

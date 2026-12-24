@@ -1,7 +1,7 @@
 // 部署時 pages.yml 會把 __VERSION__ 換成遊戲檔案的雜湊;這個檔案的內容一變,瀏覽器就知道有新版
 // 同一個 github.io 網域的其他網站共用快取空間,所以只碰 nmd- 開頭的
 const CORE = 'nmd-__VERSION__', MUSIC = 'nmd-music', THREE = './vendor/three/';
-const FILES = ['./', './game.js', './sim.js', './sfx.js', './levels.js', './manifest.webmanifest', './assets/models.glb', './assets/icon-192.png',
+const FILES = ['./', './game.js', './sim.js', './sfx.js', './rig.js', './levels.js', './manifest.webmanifest', './assets/models.glb', './assets/icon-192.png',
   `${THREE}build/three.module.js`, `${THREE}build/three.core.js`, `${THREE}examples/jsm/loaders/GLTFLoader.js`, `${THREE}examples/jsm/utils/BufferGeometryUtils.js`, `${THREE}examples/jsm/utils/SkeletonUtils.js`];
 
 addEventListener('install', e => e.waitUntil(caches.open(CORE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'no-cache' }))))));

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { rig, pose } from './rig.js';
 import { GLTFLoader } from './vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { createRace, buildTrack, threat, fogAt, windZone, windAt, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
+import { createRace, buildTrack, threat, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
 import { makeSfx } from './sfx.js';
 import { LEVELS, CUP, MENU_MUSIC, PODIUM_MUSIC } from './levels.js';
 
@@ -413,7 +414,16 @@ const bg = document.createElement('canvas'); bg.width = bg.height = 380;
   g.lineJoin = 'round'; g.lineWidth = 12; g.strokeStyle = '#0d0826'; g.stroke(p2); g.lineWidth = 7; g.strokeStyle = '#fff6e8'; g.stroke(p2);
   const a = at(0, -HALF*2), b = at(0, HALF*2); g.lineWidth = 4; g.strokeStyle = '#ff4a2e'; g.beginPath(); g.moveTo(ox-a.x*k, oz-a.z*k); g.lineTo(ox-b.x*k, oz-b.z*k); g.stroke();   // 起跑線
 }
-const map = { x: x => ox-x*k, z: z => oz-z*k, bg };
+// 風區(藍)、海浪區(橘):底圖上色,旁邊的箭頭指出風或浪往哪邊去;吹起來或浪要來時由 hud 疊上亮色
+const zones = [...(level.wind ?? []).map(z => ({ ...z, to2: z.dir, c: '#4fb4ff', on: '#1560ff', hot: t => gust(t) })), ...(level.waves ?? []).map(z => ({ ...z, to2: -z.side, c: '#ff9a2e', on: '#ff3b1f', hot: t => { const w = waveAt(level, (z.from+z.to) >> 1, t); return w.reach > 0 ? 1 : w.warn && t*4 % 2 < 1 ? .9 : 0; } }))].map(z => {
+  const g = bg.getContext('2d'), path = new Path2D();
+  for (let i = z.from; i <= z.to; i++) { const p = at(i); path.lineTo(ox-p.x*k, oz-p.z*k); }
+  g.lineCap = 'butt'; g.lineWidth = 7; g.strokeStyle = z.c; g.stroke(path);
+  const mid = (z.from+z.to) >> 1, P = l => { const p = at(mid, l/k); return [ox-p.x*k, oz-p.z*k]; }, [x0, y0] = P(-z.to2*17), [x1, y1] = P(-z.to2*7), dx = (x1-x0)/10, dy = (y1-y0)/10;
+  for (const [w, c] of [[6, '#0d0826'], [2.8, z.c]]) { g.lineWidth = w; g.strokeStyle = c; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.moveTo(x1-dx*4-dy*4, y1-dy*4+dx*4); g.lineTo(x1, y1); g.lineTo(x1-dx*4+dy*4, y1-dy*4-dx*4); g.stroke(); }
+  return { path, on: z.on, hot: z.hot };
+});
+const map = { x: x => ox-x*k, z: z => oz-z*k, bg, zones };
 world.visible = false; scene.add(world);
 return { level, track, world, sky, anim, map };
 }
@@ -692,6 +702,8 @@ function itemFx(dt, now) {
   });
 }
 
+const KARTS = RACERS.map(r => { const g = M['kart_'+r.id]; return { g, bones: rig(g, r.id) }; });      // 每位車手一台,換場重複使用
+const blobGeo = new THREE.PlaneGeometry(2.5, 3.5).rotateX(-Math.PI/2), blobMat = new THREE.MeshBasicMaterial({ color: 0x05020f, transparent: true, opacity: .62, depthWrite: false, map: canvasTex(64, 64, c => { c.filter = 'blur(7px)'; c.fillStyle = '#fff'; c.beginPath(); c.roundRect(14, 13, 36, 38, 9); c.fill(); }), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 const trash = [];                                      // 頒獎台專用的貼圖和模型,離開時釋放
 function newRace() {
   clearTimeout(endTimer); endTimer = 0; for (const x of trash.splice(0)) x.dispose();
@@ -700,10 +712,10 @@ function newRace() {
   for (const q of [smoke, fire, skid, glow, wave, goo, star]) q.live.length = 0;
   R = createRace(W.level, W.track, chosen); me = R.karts.find(k => k.player); camH = me.h; msgT = 0;
   views = R.karts.map(k => {
-    const g = M['kart_'+RACERS[k.racer].id], o = new THREE.Group(), body = g.clone(); o.add(body);
+    const { g: body, bones } = KARTS[k.racer], o = new THREE.Group(), blob = new THREE.Mesh(blobGeo, blobMat); body.rotation.set(0, 0, 0); body.position.y = 0; blob.position.y = .03; blob.renderOrder = -1; o.add(body, blob);
     const lid = M.lid.clone(); lid.position.y = 2.9; const dome = DOMES[k.id]; dome.visible = false; o.add(lid, dome); dyn.add(o);
     const fx = FX[k.racer]; fx.glow = fx.burst = 0; body.add(fx.flame); o.add(fx.ring); dyn.add(fx.trail);
-    return { o, body, lid, dome, shield: 0, pop: 0, fx, yaw: 0, wheels: body.children.filter(c => c.name.startsWith('wheel_')) };
+    return { o, body, bones, blob, act: 0, lid, dome, shield: 0, pop: 0, fx, yaw: 0, wheels: body.children.filter(c => c.name.startsWith('wheel_')) };
   });
   boxViews = R.boxes.map(b => {                        // 道具箱:竹籠燈
     const o = M.itembox.clone(), c = M.chili.clone();
@@ -730,7 +742,7 @@ function showPodium() {
   const spot = N-12, g = W.track.at(spot), f = [Math.sin(g.h), Math.cos(g.h)], put = (lat, fwd) => [g.x+f[1]*lat+f[0]*fwd, g.z-f[0]*lat+f[1]*fwd];
   order.forEach((r, i) => {
     const k = R.karts.find(k => k.racer === r.racer), H = [2.4, 1.6, 1, 0][i], [x, z] = put([0, 4.4, -4.4, -8.6][i], i === 3 ? 1.5 : 0);
-    Object.assign(k, { x, z, y: g.y+H, h: g.h, idx: spot });
+    Object.assign(k, { x, z, y: g.y+H, h: g.h, idx: spot, place: i+1 });
     if (!H) return;
     const side = new THREE.MeshStandardMaterial({ color: MEDAL[i], roughness: .5 });
     const map = podiumTex(i, H), face = new THREE.MeshStandardMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: .4 });   // 正面背光,補一點自發光
@@ -776,7 +788,7 @@ function tick() {
     if (e === 'wall' || e === 'bump') { if (k === me || other === me) { const f = Math.min(1, it/16); sound(e, 0, .35+.65*f); jolt(.15+.4*f); } continue; }
     if (e === 'go') { say('衝！'); sound('go'); }
     if (e === 'pad') ignite(k, BOOST.pad); if (e === 'turbo') ignite(k, FX[k.racer].tier === 2 ? BOOST.big : BOOST.small); if (e === 'use' && it === 'chili') ignite(k, BOOST.chili);
-    if (e === 'use') useFx(k, it); if (e === 'box' || e === 'hit') useFx(k, e);
+    if (e === 'use') { useFx(k, it); views[R.karts.indexOf(k)].act = 1; } if (e === 'box' || e === 'hit') useFx(k, e);
     if (k !== me) { if (e === 'use' || e === 'hit' || e === 'block') sound(e === 'use' ? it : e, 0, .4*near(k)); continue; }
     if (e === 'box') sound('box');
     if (e === 'use') sound(it);
@@ -811,6 +823,9 @@ function draw(dt, now) {
     v.body.rotation.z = k.steer*.085*Math.min(1, Math.abs(k.v)/20);
     v.body.rotation.x += ((k.boost ? -.045 : 0) - v.body.rotation.x) * Math.min(1, 8*dt);
     v.body.position.y = Math.abs(k.lat) > track.half+.6 && Math.abs(k.v) > 3 ? Math.random()*.1 : 0;
+    v.blob.rotation.y = v.body.rotation.y; v.act = Math.max(0, v.act-2.6*dt);
+    const place = podium ? k.place : !playing && !elEnd.hidden || k.finish !== null ? k.rank : 0;               // 完賽或頒獎:前三名慶祝,第四名低頭
+    pose(v.bones, { v: Math.min(1, Math.abs(k.v)/35), steer: k.steer*Math.min(1, Math.abs(k.v)/8), drift: k.drift, boost: k.boost > 0, spin: k.spin > 0, idle: playing ? 0 : 1, act: Math.min(1, v.act*1.6), cheer: place === 1 ? 1 : 0, wave: place === 2 || place === 3 ? 1 : 0, sad: place === 4 ? 1 : 0 }, now, dt, k.racer);
     v.lid.visible = k.shield > 0; v.lid.rotation.y = now*3; boostFx(k, v.fx, dt, now); if (k === me) driftFx(k, v, dt, now);
     for (const w of v.wheels) { w.rotation.order = 'YXZ'; w.rotation.x += k.v*dt/.32; if (w.name.startsWith('wheel_F')) w.rotation.y = k.steer*.4; }
   });
@@ -868,11 +883,14 @@ function hud() {
   if (wv) elWind.style.opacity = 1;
   else if (wz) elWind.style.opacity = .45+.55*Math.abs(windAt(W.level, me.idx, R.t));
   mapCtx.clearRect(0, 0, 190, 190); mapCtx.drawImage(W.map.bg, 0, 0, 190, 190);
+  for (const z of W.map.zones) { const hot = z.hot(R.t); if (hot) { mapCtx.globalAlpha = hot; mapCtx.lineWidth = 6; mapCtx.strokeStyle = z.on; mapCtx.stroke(z.path); mapCtx.globalAlpha = 1; } }
   mapCtx.lineWidth = 2; mapCtx.strokeStyle = '#1b1440';
   for (const k of R.karts) if (k !== me) { mapCtx.beginPath(); mapCtx.arc(W.map.x(k.x), W.map.z(k.z), 5.5, 0, TAU); mapCtx.fillStyle = CARD[RACERS[k.racer].id]; mapCtx.fill(); mapCtx.stroke(); }
   mapCtx.save(); mapCtx.translate(W.map.x(me.x), W.map.z(me.z)); mapCtx.rotate(-me.h);                                // 自己:指向車頭方向的箭頭
   mapCtx.beginPath(); mapCtx.moveTo(0, -11); mapCtx.lineTo(8, 8); mapCtx.lineTo(0, 4); mapCtx.lineTo(-8, 8); mapCtx.closePath(); mapCtx.fillStyle = '#ff4a2e'; mapCtx.strokeStyle = '#fff6e8'; mapCtx.fill(); mapCtx.stroke(); mapCtx.restore();
   sfx?.drive(me.v, me.boost > 0, me.drift && !me.spin);
+  const A = W.level.air; let surge = 0; for (const f of [-15, 0, 15, 30]) surge = Math.max(surge, waveAt(W.level, (me.idx+f+N) % N, R.t)?.reach ?? 0);
+  sfx?.ambience(A.wind + Math.abs(windAt(W.level, me.idx, R.t))*.8, A.rain ?? 0, (A.sea ?? 0) + surge*.9);
 }
 
 // 完賽、盃賽積分、頒獎共用:燈籠標題 + 成績卡。rows = [車手編號, 成績, 這站得分?],依名次排列
@@ -962,4 +980,4 @@ renderer.setAnimationLoop(now => {
   draw(dt, clock); if (playing && !paused) hud();
   renderer.render(scene, camera);
 });
-if (location.hostname === 'localhost') window.dbg = { get sfx() { return sfx; }, get music() { return { ac, master, src: musicSrc, gain: musicGain, buf: musicSrc?.buffer }; }, get R() { return R; }, get me() { return me; }, get paused() { return paused; }, get shake() { return shake; }, results, showPodium, toMenu, renderer, keys, tick, draw, hud, camera, scene };
+if (location.hostname === 'localhost') window.dbg = { get sfx() { return sfx; }, get music() { return { ac, master, src: musicSrc, gain: musicGain, buf: musicSrc?.buffer }; }, get R() { return R; }, get me() { return me; }, get paused() { return paused; }, get shake() { return shake; }, get views() { return views; }, results, showPodium, toMenu, renderer, keys, tick, draw, hud, camera, scene };
