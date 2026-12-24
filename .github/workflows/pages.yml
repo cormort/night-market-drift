@@ -1,0 +1,21 @@
+name: pages
+on: { push: { branches: [main] }, workflow_dispatch: }
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: true }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm test
+      - name: 蓋上版本
+        run: |
+          V=$(find index.html manifest.webmanifest *.js vendor assets -type f ! -name '*.mp3' ! -name '*.test.js' | sort | xargs sha1sum | sha1sum | cut -c1-12)
+          sed -i "s/__VERSION__/$V/g" sw.js
+          grep -q "nmd-$V'" sw.js
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: . }
+      - id: d
+        uses: actions/deploy-pages@v5

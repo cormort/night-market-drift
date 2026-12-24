@@ -1,0 +1,1 @@
+{ "type": "module", "scripts": { "test": "node sim.test.js", "assets": "blender -b -P build_assets.py" } }

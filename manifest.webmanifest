@@ -1,0 +1,10 @@
+{
+  "id": "./", "start_url": "./", "scope": "./", "lang": "zh-Hant",
+  "name": "夜市甩尾 Night Market Drift", "short_name": "夜市甩尾",
+  "description": "台灣夜市主題的卡丁車甩尾賽",
+  "display": "fullscreen", "background_color": "#1b1440", "theme_color": "#1b1440", "categories": ["games"],
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

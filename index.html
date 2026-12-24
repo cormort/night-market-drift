@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>夜市甩尾 Night Market Drift</title><link rel="icon" href="assets/icon-192.png"><link rel="apple-touch-icon" href="assets/icon-192.png"><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#1b1440">
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#1b1440;color:#fff6e8;font-family:"PingFang TC","Noto Sans TC",sans-serif;font-weight:800;user-select:none}
+canvas{display:block}body>canvas{position:fixed;inset:0;width:100%;height:100%;z-index:-1}#hud,#menu,#end{position:fixed;inset:0}#hud{pointer-events:none;text-shadow:0 2px 0 #1b1440,0 0 8px #1b1440}[hidden]{display:none!important}
+#hud>*{position:absolute}#hud :is(#lap,#map,#speed){background:#1b1440b8;border:2px solid #ffd16670;box-shadow:0 3px 0 #0d082680}
+#lap{left:24px;top:20px;padding:8px 16px 9px;border-radius:16px;font-size:24px;line-height:1.25}#lap small{display:inline-flex;gap:5px;margin-left:10px;vertical-align:2px}#lap small i{width:13px;height:15px;border-radius:44%/38%;border:1.5px solid #fff6e870}#lap small .on{border-color:#ffd166;background:radial-gradient(#ffb35c,#e0341f);box-shadow:0 0 7px #ff7a1a}#time{font-size:20px;color:#ffd166;font-variant-numeric:tabular-nums}
+#rank{left:26px;bottom:24px;display:flex;align-items:flex-end;gap:12px;font-size:70px;line-height:1;color:#fff3cf}#rank small{font-size:28px;padding-bottom:4px}#rankN{animation:none;box-shadow:0 0 0 4px var(--m),0 0 26px #ff6a2a90}
+#rankN i,#item>*,#msg>*{font-style:normal;animation:pop .32s cubic-bezier(.3,1.7,.5,1)}@keyframes pop{from{scale:.35;opacity:0}}
+#item{top:20px;left:50%;translate:-50%;width:88px;height:88px;border-radius:50%;border:4px solid #ffd166;background:#1b1440c0;box-shadow:0 0 0 4px #c4321d,0 0 22px #ff7a1ab0;display:grid;place-items:center}#item:empty{border:3px dashed #fff6e870;box-shadow:none}
+#item b{position:absolute;bottom:-13px;white-space:nowrap;padding:0 10px;border-radius:99px;background:#c4321d;border:2px solid #ffd166;font-size:14px;line-height:1.4;text-shadow:none}#item kbd{position:absolute;right:-14px;top:-4px;font-size:16px;box-shadow:0 2px 0 #1b1440;text-shadow:none}.touch #item kbd{display:none}
+.icon{width:100%;height:100%;border-radius:50%;display:block}.k .icon{display:inline-block;width:26px;height:26px;vertical-align:-7px}
+#wind{top:134px;left:50%;translate:-50%;font-size:24px;padding:3px 20px;border-radius:99px;border:2px solid #fff6e8a0;background:linear-gradient(#3f94dce0,#1f5fa5e0);white-space:nowrap}#wind.wave{border-color:#ffd166;background:repeating-linear-gradient(120deg,#e8402fe6 0 16px,#c4321de6 16px 32px)}
+#map{right:22px;top:20px;width:190px;height:190px;border-radius:22px}
+#speed{right:24px;bottom:22px;width:136px;height:136px;border-radius:50%;display:grid;place-content:center;justify-items:center;font-size:44px;line-height:1;font-variant-numeric:tabular-nums}#speed small{font-size:14px;color:#ffd166}
+#speed::before{content:"";position:absolute;inset:6px;border-radius:50%;background:conic-gradient(from 225deg,#ffd166,#ff7a1a calc(var(--v,0)*270deg),#fff6e830 0 270deg,#0000 0);--ring:radial-gradient(closest-side,#0000 82%,#000 84%),repeating-conic-gradient(from 225deg,#000 0 7deg,#0000 7deg 10deg);-webkit-mask:var(--ring);-webkit-mask-composite:source-in;mask:var(--ring);mask-composite:intersect}
+#hud.boost #speed{border-color:#ffd166;box-shadow:0 0 26px #ff7a1a}#hud.boost #speed::before{filter:brightness(1.35)}
+#msg{top:28%;width:100%;text-align:center;font-size:104px;line-height:1.3;color:#fff3cf;text-shadow:0 0 .1em #1b1440,0 0 .24em #ff7a1a,0 .05em 0 #a3210f}#msg>*{display:inline-block}#msg .lan{display:inline-grid}
+#menu,#end{display:grid;place-content:center;justify-items:center;gap:20px;padding:20px;text-align:center;background:radial-gradient(ellipse 46% 60% at 50% 52%,#1b144000 35%,#1b1440b8),linear-gradient(#1b144080,#1b144000 30% 60%,#1b1440c0)}
+#levels,#pick{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}button{font:inherit;color:inherit;cursor:pointer;border:3px solid #fff6e840;border-radius:14px;background:#1b1440cc;padding:12px 18px;font-size:17px}
+button small{display:block;color:#ffb84d}button[aria-pressed=true]{border-color:#ffd166;background:#5a2a6e}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+p{margin:0;font-weight:500;line-height:1.8}kbd{font:inherit;font-weight:800;padding:1px 8px;border-radius:6px;background:#fff6e8;color:#1b1440}
+.t{display:none}
+body.touch{touch-action:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+body.touch .t{display:block}body.touch .k{display:none}
+#mMute{position:absolute;top:14px;right:calc(env(safe-area-inset-right) + 14px);width:48px;height:48px;padding:0;border-radius:50%;font-size:20px}#menu,#end{overflow:auto;place-content:safe center;touch-action:pan-y}
+#hud .t{pointer-events:auto;touch-action:none}
+#pad{left:0;bottom:0;width:48%;height:70%}#knob{position:absolute;width:120px;height:120px;margin:-60px;border-radius:50%;border:3px solid #ffd16690;background:radial-gradient(#1b144030 40%,#1b1440a0);pointer-events:none;left:calc(env(safe-area-inset-left) + 100px);top:calc(100% - 90px)}
+#knob i{position:absolute;inset:30px;border-radius:50%;background:radial-gradient(circle at 50% 40%,#ff8a3c,#e0341f 65%,#a81d10);border:3px solid #ffd166;box-shadow:0 3px 0 #0d082680}#knob::before,#knob::after{content:"◀";position:absolute;top:50%;left:7px;translate:0 -50%;font-size:17px;color:#ffd166}#knob::after{content:"▶";left:auto;right:7px}
+#hud button.t{border-radius:50%;padding:0;background:radial-gradient(circle at 50% 35%,#4a2f86d0,#1b1440d0 75%);border-color:#fff6e880;box-shadow:0 4px 0 #0d0826a0}#hud #bDrift{background:radial-gradient(circle at 50% 35%,#ff8a3ce0,#d92f1ee0 75%);border-color:#ffd166}#hud.has #bItem{border-color:#ffd166;box-shadow:0 4px 0 #0d0826a0,0 0 18px #ffb02e}#hud button.t.on{background:#ffb02e;border-color:#fff6e8;translate:0 3px;box-shadow:0 1px 0 #0d0826a0}
+#hud #bDrift{width:108px;height:108px;font-size:24px;right:calc(env(safe-area-inset-right) + 22px);bottom:22px}
+#hud #bItem{width:78px;height:78px;font-size:18px;right:calc(env(safe-area-inset-right) + 36px);bottom:144px}
+#hud #bBrake{width:70px;height:70px;font-size:17px;right:calc(env(safe-area-inset-right) + 144px);bottom:22px}
+#hud #bMute{width:48px;height:48px;font-size:20px;left:calc(env(safe-area-inset-left) + 28px);top:86px}
+.touch #lap{left:calc(env(safe-area-inset-left) + 28px);top:12px;padding:5px 10px 6px;border-radius:12px;font-size:16px}.touch #lap small{gap:3px;margin-left:6px}.touch #lap small i{width:9px;height:11px}.touch #time{font-size:16px}.touch #map{width:110px;height:110px;right:calc(env(safe-area-inset-right) + 16px);top:12px}
+.touch #wind{top:96px;font-size:17px;padding:2px 14px}.touch #item{width:62px;height:62px;top:12px;border-width:3px}.touch #item b{font-size:11px;bottom:-11px;padding:0 7px}
+.touch #rank{left:calc(env(safe-area-inset-left) + 90px);top:86px;bottom:auto;gap:9px;font-size:36px}.touch #rank small{font-size:18px}
+.touch #speed{left:50%;right:auto;translate:-50%;bottom:12px;width:auto;height:auto;padding:4px 14px;border-radius:99px;display:block;font-size:22px}.touch #speed::before{display:none}.touch #speed small{margin-left:4px}
+@media(max-width:520px) and (orientation:portrait){.touch #pips{display:none}.touch #wind{top:144px}.touch #speed{bottom:156px}}.touch #msg{top:36%;font-size:clamp(44px,min(12vw,17vh),80px)}
+@media(max-height:500px){#menu,#end{gap:10px;padding:10px}button{padding:8px 12px;font-size:15px}p{font-size:14px;line-height:1.5}}
+/* 選單:左賽道、右車手、中間留給車子 */
+#menu{--gold:#ffd166;grid-template:"levels title pick" auto "levels . pick" minmax(0,1fr) "levels start pick" auto "levels help pick" auto/minmax(190px,290px) minmax(0,1fr) minmax(190px,290px);place-content:stretch;gap:14px 22px;padding:22px max(24px,env(safe-area-inset-right)) 22px max(24px,env(safe-area-inset-left))}
+h1{grid-area:title;margin:0;line-height:1;display:flex;gap:.16em;font-size:clamp(34px,5.4vw,76px);letter-spacing:0;padding-top:.32em;color:#fff3cf;text-shadow:0 0 .22em #ff7a1a,0 .05em 0 #a3210f}
+h1::before{content:"";position:absolute;left:0;right:0;top:0;height:44px;background:repeating-linear-gradient(90deg,#e8402f 0 34px,#fff6e8 34px 68px);-webkit-mask:radial-gradient(circle 17px at 17px 9px,#000 97%,#0000) 0 0/34px 100%,linear-gradient(#000 0 0) 0 0/100% 9px no-repeat;mask:radial-gradient(circle 17px at 17px 9px,#000 97%,#0000) 0 0/34px 100%,linear-gradient(#000 0 0) 0 0/100% 9px no-repeat;filter:drop-shadow(0 4px 0 #1b144080);z-index:-1}
+:is(h1 span,.lan){position:relative;display:grid;place-items:center;width:1.36em;height:1.3em;border-radius:44%/38%;background:repeating-linear-gradient(90deg,#0000 0 .19em,#7d140a40 .19em .22em),radial-gradient(circle at 50% 45%,#ff8a3c,#e0341f 62%,#a81d10);box-shadow:0 0 .5em #ff6a2aa0,inset 0 0 .16em #ffd16680;transform-origin:50% -.4em;animation:sway 4.6s ease-in-out infinite alternate}
+:is(h1 span,.lan):nth-child(even){animation-delay:-2.3s;translate:0 .1em}
+:is(h1 span,.lan)::before,:is(h1 span,.lan)::after{content:"";position:absolute;left:28%;right:28%;height:.1em;border-radius:.04em;background:linear-gradient(90deg,#b87b22,#ffe09a,#b87b22)}
+:is(h1 span,.lan)::before{top:-.05em}:is(h1 span,.lan)::after{bottom:-.05em}
+@keyframes sway{from{rotate:-2.4deg}to{rotate:2.4deg}}
+#levels,#pick{align-self:center;flex-flow:column;flex-wrap:nowrap;align-items:stretch;gap:10px;width:100%}#levels{grid-area:levels}#pick{grid-area:pick}
+#levels button,#pick button{position:relative;display:grid;align-items:center;text-align:left;gap:0 12px;padding:9px 12px;border:2px solid #fff6e830;border-radius:14px;background:linear-gradient(100deg,color-mix(in srgb,var(--c) 34%,#1b1440e8),#1b1440e0 70%);box-shadow:0 3px 0 #0d0826;transition:translate .15s,border-color .15s,box-shadow .15s}
+#levels button{grid-template:"i n" 1fr "i t" 1fr/54px 1fr}#pick button{grid-template:"i n" auto "i c" auto "i b" auto/88px 1fr}#menu .car{grid-area:c;font-size:12px;margin-bottom:2px}
+#levels svg{grid-area:i;width:54px;height:50px;overflow:visible;fill:none;stroke-linejoin:round;stroke-linecap:round}#levels b,#pick b{grid-area:n;align-self:end;font-weight:800;font-size:18px;line-height:1.3}#menu small{font-size:13px;font-weight:600;line-height:1.35}#levels small{grid-area:t;align-self:start}
+#pick b small{display:inline-block;margin-left:7px;padding:0 7px;border-radius:99px;background:#ffb84d;color:#1b1440;font-weight:800;vertical-align:2px}
+#pick img{grid-area:i;width:88px;height:84px;margin:-4px 0;object-fit:cover;border-radius:10px}
+.bars{grid-area:b;display:grid;grid-template-columns:auto 1fr;gap:2px 7px;align-items:center;font-size:11px;font-weight:600;line-height:1.25;color:#fff6e8d0}.bars i{height:6px;border-radius:9px;background:linear-gradient(90deg,#ff7a1a,#ffd166) 0/var(--v) 100% no-repeat #ffffff24}
+#levels button[aria-pressed=true],#pick button[aria-pressed=true]{border-color:var(--gold);box-shadow:0 3px 0 #a86a12,0 0 20px #ffb02e70;background:linear-gradient(100deg,color-mix(in srgb,var(--c) 62%,#2a1a55),#4a2468 80%)}
+#levels button[aria-pressed=true]{translate:8px}#pick button[aria-pressed=true]{translate:-8px}
+@media(hover:hover){:is(#menu,#end) button:not([aria-pressed=true]):not(:disabled):hover{border-color:#fff6e8b0;filter:brightness(1.15)}}
+.go{grid-area:start;white-space:nowrap;border-color:#ffd166;position:relative;font-size:28px;letter-spacing:.12em;padding:12px 60px;border-radius:18px;background:linear-gradient(#ff6a45,#d92f1e);box-shadow:0 5px 0 #8a1a0e,0 0 26px #ff6a2a80;text-shadow:0 2px 0 #8a1a0e}.go:active{translate:0 4px;box-shadow:0 1px 0 #8a1a0e}.go:disabled{filter:saturate(.3);cursor:wait}
+#menu p{grid-area:help;font-size:14px;line-height:2;padding:6px 16px;border-radius:14px;background:#1b1440a8}#menu p span{white-space:nowrap}
+#menu #mMute{position:relative;grid-area:title;place-self:start end;inset:auto;margin-top:30px;z-index:1}
+/* 完賽、盃賽積分、頒獎:成績卡在下方,中間留給車子或頒獎台 */
+#end{display:flex;flex-direction:column;align-items:center;gap:14px;padding:22px max(24px,env(safe-area-inset-right)) 22px max(24px,env(safe-area-inset-left))}
+#end.podium{background:linear-gradient(#1b144090,#1b144000 30% 62%,#1b1440d0)}
+#sub{padding:4px 18px;border:2px solid #ffd16680;border-radius:99px;background:#1b1440c0;color:#ffd166;font-size:17px}
+#res{list-style:none;margin:auto 0 0;padding:0;width:100%;max-width:1180px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;text-align:left}
+#res li{position:relative;display:grid;grid-template:"i n" auto "i v" auto/84px 1fr;gap:0 12px;align-items:center;padding:9px 12px;border:2px solid #fff6e830;border-radius:14px;background:linear-gradient(100deg,color-mix(in srgb,var(--c) 34%,#1b1440e8),#1b1440e0 70%);box-shadow:0 3px 0 #0d0826;animation:rise .4s calc(var(--i)*90ms) both}
+#res .me{border-color:#ffd166;background:linear-gradient(100deg,color-mix(in srgb,var(--c) 62%,#2a1a55),#4a2468 80%);box-shadow:0 3px 0 #a86a12,0 0 20px #ffb02e70}
+#res img{grid-area:i;width:84px;height:71px;object-fit:cover;border-radius:10px}
+#res .no{position:absolute;left:-7px;top:-11px;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:2px solid #fff6e8;background:var(--m);color:#1b1440;font-size:19px;box-shadow:0 2px 6px #0d0826}
+#res b{grid-area:n;align-self:end;white-space:nowrap;font-weight:800;font-size:18px;line-height:1.3}#res b small{margin-left:7px;color:#ffb84d;font-size:12px;font-weight:600}#res b i{margin-left:7px;padding:0 7px;border-radius:99px;background:#ffd166;color:#1b1440;font-style:normal;font-size:12px}
+#res .v{grid-area:v;align-self:start;white-space:nowrap;font-size:22px;line-height:1.3;font-variant-numeric:tabular-nums}#res .v small{margin-left:8px;padding:1px 8px;border-radius:99px;background:#e8402f;font-size:14px;vertical-align:3px}
+#acts{display:flex;flex-wrap:wrap;gap:10px 16px;justify-content:center;align-items:center}#end .go{letter-spacing:.06em}
+@keyframes rise{from{opacity:0;translate:0 24px}}
+@media(max-width:1000px){#res{gap:10px}#res li{grid-template-columns:56px 1fr;gap:0 9px;padding:7px 9px}#res img{width:56px;height:52px}#res b{font-size:16px}#res b small{display:none}#res .v{font-size:18px}#res .no{width:28px;height:28px;font-size:16px}#res .v small{position:absolute;right:-4px;top:-10px;margin:0;font-size:13px}#menu{gap:10px 12px}#pick button{grid-template-columns:64px 1fr}#pick img{width:64px;height:60px}#levels b,#pick b{font-size:16px}}
+@media(max-height:560px) and (orientation:landscape){#menu{padding-top:10px;padding-bottom:10px;grid-template-columns:minmax(150px,200px) minmax(0,1fr) minmax(150px,200px)}h1{font-size:clamp(28px,4.6vw,44px)}h1::before{height:26px}#end{padding-top:10px;padding-bottom:10px;gap:8px}#sub{font-size:13px;padding:1px 12px}#res li{padding:4px 8px}#levels,#pick{gap:6px}#levels button{padding:4px 10px;grid-template-columns:38px 1fr}#levels svg{width:38px;height:34px}#levels b,#pick b{font-size:15px}#menu small{font-size:12px}#menu .car{display:none}#pick button{padding:6px 10px;grid-template-columns:54px 1fr}#pick img{width:54px;height:54px}.bars{gap:1px 5px;font-size:10px}.bars i{height:4px}.go{font-size:22px;padding:8px 44px}#menu p{font-size:12px;line-height:1.5;padding:4px 10px}#menu #mMute{margin-top:16px;width:44px;height:44px}}
+@media(max-width:760px) and (max-height:560px) and (orientation:landscape){#menu{gap:8px 10px;grid-template-columns:180px minmax(0,1fr) 180px}#menu h1{justify-self:start;gap:.1em}#res li{grid-template-columns:40px 1fr;gap:0 7px;padding:5px 7px}#res img{width:40px;height:44px}#res b{font-size:15px}#res b i{margin-left:4px;padding:0 5px;font-size:11px}#res .v{font-size:16px}#menu p{font-size:11px;padding:4px 6px}}
+@media(max-width:1000px) and (orientation:portrait){#end{padding:18px 14px}#res{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px}#end .go{font-size:22px;padding:11px 36px}#menu{grid-template:"title" auto "levels" auto "." minmax(150px,1fr) "pick" auto "start" auto "help" auto/minmax(0,1fr);gap:12px;padding:18px 14px}h1{font-size:clamp(34px,11vw,52px)}#levels,#pick{display:grid;grid-template-columns:1fr 1fr;gap:8px}#cup{grid-column:1/-1}#levels button{padding:7px 9px;grid-template-columns:40px 1fr;gap:0 8px}#levels svg{width:40px;height:38px}#pick button{padding:7px 9px;grid-template-columns:50px 1fr;gap:0 8px}#pick img{width:50px;height:56px}#levels b,#pick b{font-size:15px}#pick b small{margin-left:5px;padding:0 5px}#menu button[aria-pressed=true]{translate:none}}
+@media(max-width:700px) and (orientation:portrait){#menu .car{display:none}#menu p{font-size:12px;line-height:1.6}.go{position:sticky;bottom:10px;z-index:1}#pick b{white-space:nowrap}#pick b small{margin-left:3px;font-size:11px}}
+@media(max-width:700px) and (max-height:760px) and (orientation:portrait){#menu{grid-template-rows:auto auto minmax(110px,1fr) auto auto auto;gap:8px}#menu .bars{display:none}#pick button{padding:4px 9px}#pick img{height:44px;margin:0}#pick b{align-self:center;grid-row:1/-1}}
+@media(prefers-reduced-motion:reduce){:is(h1 span,.lan),#res li{animation:none}#rankN i,#item>*,#msg>*{animation:none}#menu button{transition:none}}
+/* 新版提醒:只在選單出現,不打斷比賽和盃賽 */
+#update{position:fixed;z-index:5;left:50%;translate:-50%;bottom:calc(env(safe-area-inset-bottom) + 16px);display:flex;align-items:center;gap:10px;padding:10px 12px 10px 20px;border-radius:99px;border:2px solid #ffd166;background:#1b1440f2;box-shadow:0 4px 0 #0d0826,0 0 22px #ff7a1a90;white-space:nowrap}#update button{padding:7px 16px;border-radius:99px;font-size:16px;min-height:44px}#update #upGo{background:#c4321d;border-color:#ffd166}body.touch #update{left:calc(env(safe-area-inset-left) + 8px);translate:none;bottom:auto;top:calc(env(safe-area-inset-top) + 8px)}#menu[hidden]~#update,#update[hidden]{display:none}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js"}}</script></head><body>
+<div id="hud" hidden><div id="lap"><span id="lapN"></span><small id="pips"></small><div id="time"></div></div><div id="item" role="img" aria-label=""></div><div id="wind" hidden></div><canvas id="map" width="380" height="380"></canvas>
+<div id="rank"><span id="rankN" class="lan"></span><small id="rankOf"></small></div><div id="speed"><span id="spdN"></span><small>km/h</small></div><div id="msg" role="status"></div>
+<div id="pad" class="t"><div id="knob"><i></i></div></div><button id="bBrake" class="t">煞車</button><button id="bItem" class="t">道具</button><button id="bDrift" class="t">甩尾</button><button id="bMute" class="t" aria-label="配樂開關">🎵</button></div>
+<main id="menu"><button id="mMute" aria-label="配樂開關">🎵</button><h1 aria-label="夜市甩尾"><span>夜</span><span>市</span><span>甩</span><span>尾</span></h1><div id="levels" role="group" aria-label="選擇賽道"></div><div id="pick" role="group" aria-label="選擇車手"></div><button class="go" id="start" disabled>載入中…</button>
+<p class="t">自動前進　左半邊左右滑動轉向<br>轉向時按住「甩尾」，火花變色後放開加速<br>手機橫放更好玩</p>
+<p class="k"><span><kbd>↑↓←→</kbd> 或 <kbd>WASD</kbd> 駕駛</span>　<span><kbd>空白鍵</kbd> 按住甩尾，火花變色後放開加速</span>　<span><kbd>E</kbd> 使用道具</span><br><span><i data-item="chili">🌶️</i> 加速</span>　<span><i data-item="pearl">⚫</i> 珍珠彈</span>　<span><i data-item="puddle">🥭</i> 芒果醬陷阱</span>　<span><i data-item="lid">🛡️</i> 鍋蓋護盾</span>　<span><kbd>M</kbd> 配樂開關</span></p></main>
+<section id="end" hidden><h1 id="endT"></h1><div id="sub"></div><ol id="res"></ol><div id="acts"><button class="go" id="again">再來一場</button><button id="quit" hidden>退出盃賽</button></div></section>
+<div id="update" role="status" hidden>有新版本！<button id="upGo">更新</button><button id="upNo">稍後</button></div>
+<script type="module">
+// localhost 是開發用,不裝離線快取,改檔後重新整理才看得到
+if ('serviceWorker' in navigator && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+  const box = document.getElementById('update'), sw = navigator.serviceWorker, reg = await sw.register('sw.js');
+  const offer = () => { if (reg.waiting && sw.controller) box.hidden = false; };
+  reg.addEventListener('updatefound', () => { const w = reg.installing; w.addEventListener('statechange', offer); }); offer();
+  document.getElementById('upNo').onclick = () => { box.hidden = true; };
+  document.getElementById('upGo').onclick = () => { sw.addEventListener('controllerchange', () => location.reload(), { once: true }); reg.waiting?.postMessage('update'); };
+  const check = () => { if (!document.hidden && navigator.onLine) reg.update().catch(() => {}); };   // 裝成 App 後可能好幾天不關
+  document.addEventListener('visibilitychange', check); setInterval(check, 30*60e3);
+}
+</script>
+<script type="module" src="game.js"></script></body></html>

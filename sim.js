@@ -1,0 +1,244 @@
+// 純遊戲邏輯,不碰 DOM / three.js,可用 node 直接測試。
+export const HALF = 8, WALL = 13, LAPS = 3, N = 600;
+const TAU = Math.PI * 2;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+export const wrap = a => { a = (a + Math.PI) % TAU; return (a < 0 ? a + TAU : a) - Math.PI; };
+
+export function buildTrack(CTRL, half = HALF) {
+  const cr = (a, b, c, d, t) => .5 * (2*b + (c-a)*t + (2*a-5*b+4*c-d)*t*t + (3*b-a-3*c+d)*t*t*t);
+  let raw = [];
+  const n = CTRL.length;
+  for (let i = 0; i < n; i++) for (let k = 0; k < 100; k++)
+    raw.push([0,1,2].map(j => cr(CTRL[(i+n-1)%n][j], CTRL[i][j], CTRL[(i+1)%n][j], CTRL[(i+2)%n][j], k/100)));
+  for (let r = 0; r < 3; r++)                          // 移動平均,磨掉過急的彎
+    raw = raw.map((_, i) => [0,1,2].map(j => { let t = 0; for (let k = -20; k <= 20; k++) t += raw[(i+k+raw.length) % raw.length][j]; return t/41; }));
+  // 等弧長重新取樣
+  const cum = [0];
+  for (let i = 1; i <= raw.length; i++) {
+    const a = raw[i-1], b = raw[i % raw.length];
+    cum.push(cum[i-1] + Math.hypot(b[0]-a[0], b[1]-a[1]));
+  }
+  const len = cum[raw.length], pts = [];
+  for (let i = 0, j = 0; i < N; i++) {
+    const s = i * len / N;
+    while (cum[j+1] <= s) j++;
+    const a = raw[j], b = raw[(j+1) % raw.length], t = (s-cum[j]) / (cum[j+1]-cum[j]);
+    pts.push({ x: a[0]+(b[0]-a[0])*t, z: a[1]+(b[1]-a[1])*t, y: a[2]+(b[2]-a[2])*t });
+  }
+  pts.forEach((p, i) => {
+    const a = pts[(i+N-1)%N], b = pts[(i+1)%N], L = Math.hypot(b.x-a.x, b.z-a.z);
+    p.tx = (b.x-a.x)/L; p.tz = (b.z-a.z)/L; p.h = Math.atan2(p.tx, p.tz);
+  });
+  // 左側為正:left = up × forward = (tz, -tx)
+  const at = (i, lat = 0) => { const p = pts[((i % N) + N) % N]; return { x: p.x + p.tz*lat, z: p.z - p.tx*lat, y: p.y, h: p.h }; };
+  return { pts, len, step: len / N, at, half, wall: half + WALL - HALF };
+}
+// 霧區濃度 0–1,頭尾 12 格漸變;畫面與 AI 共用
+export const fogAt = (level, i) => Math.max(0, ...level.fog.map(([a, b]) => clamp(Math.min(i-a, b-i)/12 + 1, 0, 1)));
+
+// 側風:回傳橫向推力 -1…1(正 = 往左)。陣風約 6 秒一輪,吹 3 秒多、停 2 秒多
+export const windZone = (level, i) => { for (const z of level.wind ?? []) { const e = clamp(Math.min(i-z.from, z.to-i)/8, 0, 1); if (e) return e*z.dir; } return 0; };
+export const gust = t => clamp(Math.sin(t*TAU/6)*1.7 + .35, 0, 1);
+export const windAt = (level, i, t) => windZone(level, i) * gust(t);
+const WIND = 4.6;                                      // 陣風最強時的橫移速度 m/s
+
+// 海浪:每區 7.5 秒一輪 = 平靜 3.6 → 警示 2 → 沖上路面 1.9。reach 0–1 是淹進來的程度,浪頭最遠剛過路中央,另一側永遠是乾的
+export const WAVE = { cycle: 7.5, calm: 3.6, warn: 2 };
+export function waveAt(level, i, t) {
+  for (const z of level.waves ?? []) {
+    const e = clamp(Math.min(i-z.from, z.to-i)/8, 0, 1); if (!e) continue;
+    const u = t + z.phase, p = ((u % WAVE.cycle) + WAVE.cycle) % WAVE.cycle, w = p - WAVE.calm - WAVE.warn;
+    return { z, side: z.side, n: Math.floor(u/WAVE.cycle), warn: p >= WAVE.calm, reach: w > 0 ? e*Math.sin(Math.PI*w/(WAVE.cycle-WAVE.calm-WAVE.warn)) : 0 };
+  }
+  return null;
+}
+export const waveFront = (track, w) => track.wall - w.reach*(track.wall+.5);   // 浪頭位置(往海側為正)
+
+// 在上次索引附近找最近點 → 不會誤跳到隔壁路段,也無法抄捷徑
+function locate(track, o, span = 12) {
+  const P = track.pts;
+  let best = 1e9, bi = o.idx;
+  for (let k = -span; k <= span; k++) {
+    const i = (o.idx + k + N) % N, d = (P[i].x-o.x)**2 + (P[i].z-o.z)**2;
+    if (d < best) { best = d; bi = i; }
+  }
+  let d = bi - o.idx;
+  if (d < -N/2) d += N; else if (d > N/2) d -= N;
+  o.idx = bi;
+  const p = P[bi], dx = o.x-p.x, dz = o.z-p.z;
+  o.lat = dx*p.tz - dz*p.tx;
+  const f = clamp((dx*p.tx + dz*p.tz) / track.step, -1, 1), q = P[(bi + (f < 0 ? N-1 : 1)) % N];
+  o.y = p.y + (q.y-p.y)*Math.abs(f);
+  return d;
+}
+
+export const RACERS = [
+  { id: 'bear',     name: '黑熊・蒸籠號',   tag: '極速', top: 35.5, acc: 14, turn: 1.45 },
+  { id: 'cat',      name: '石虎・珍奶號',   tag: '均衡', top: 34.5, acc: 17, turn: 1.6 },
+  { id: 'magpie',   name: '藍鵲・鳳梨酥號', tag: '加速', top: 33.8, acc: 22, turn: 1.6 },
+  { id: 'pangolin', name: '穿山甲・芒果冰號', tag: '過彎', top: 34, acc: 17, turn: 1.8 },
+];
+export const ITEMS = ['chili', 'pearl', 'puddle', 'lid'];
+
+export function createRace(level, track, playerRacer = 0, rnd = Math.random) {
+  const { at } = track;
+  const order = [...RACERS.keys()].filter(i => i !== playerRacer);
+  const lineup = [...order, playerRacer];              // 玩家從最後一格出發
+  const karts = lineup.map((r, i) => {
+    const back = -4 - i*3, lat = i % 2 ? -3 : 3, g = at(back, lat);
+    return { ...RACERS[r], id: i, racer: r, player: i === lineup.length-1, x: g.x, z: g.z, y: g.y, h: g.h, v: 0,
+      idx: (back+N) % N, lat, dist: back, drift: 0, charge: 0, boost: 0, spin: 0, shield: 0, item: null, itemT: 0,
+      lane: 0, laneT: 0, steer: 0, finish: null, rank: i+1 };
+  });
+  const boxes = level.boxes.flatMap(i => [-5.4,-1.8,1.8,5.4].map(l => ({ ...at(i, l), t: 0 })));
+  return { level, track, t: -3.5, karts, boxes, shots: [], puddles: [], events: [], rnd };
+}
+export const lapOf = k => clamp(Math.floor(k.dist / N) + 1, 1, LAPS);
+export const driftTier = c => c > 1.9 ? 2 : c > .8 ? 1 : 0;
+
+function hit(R, k) {
+  if (k.spin > 0) return;
+  if (k.shield > 0) { k.shield = 0; R.events.push(['block', k]); return; }
+  k.spin = 1.1; k.boost = 0; k.drift = 0; k.charge = 0;
+  R.events.push(['hit', k]);
+}
+function useItem(R, k) {
+  const it = k.item; k.item = null;
+  if (it === 'chili') k.boost = Math.max(k.boost, 1.7);
+  if (it === 'lid') k.shield = 8;
+  if (it === 'pearl') R.shots.push({ x: k.x+Math.sin(k.h)*3, z: k.z+Math.cos(k.h)*3, y: k.y, idx: k.idx, lat: k.lat, h: k.h, owner: k, life: 7 });
+  if (it === 'puddle') R.puddles.push({ x: k.x-Math.sin(k.h)*3.2, z: k.z-Math.cos(k.h)*3.2, y: k.y, life: 30 });
+  R.events.push(['use', k, it]);
+}
+function pickItem(R, k) {                              // 落後者較容易拿到加速,領先者偏防守
+  const w = k.rank === 1 ? [1, 1, 4, 3] : k.rank === R.karts.length ? [5, 3, 1, 1] : [2, 3, 2, 2];
+  let r = R.rnd() * w.reduce((a, b) => a+b);
+  return ITEMS[w.findIndex(x => (r -= x) < 0)] ?? 'chili';
+}
+function aiInput(R, k, dt) {
+  if ((k.laneT -= dt) < 0) { k.laneT = 1.5 + R.rnd()*2.5; k.lane = (R.rnd()*2-1) * 5; }
+  let lane = k.lane;
+  if (R.level.waves) for (const f of [0, 14, 28]) {    // 看到警示就靠乾的那側;每人每四輪會恍神一次
+    const w = waveAt(R.level, (k.idx+f) % N, R.t); if (w?.warn && (k.id + w.n) % 4) { lane = -w.side*3.6; break; }
+  }
+  const tgt = R.track.at(k.idx + Math.round(5 + k.v*.22), lane);
+  let a = wrap(Math.atan2(tgt.x-k.x, tgt.z-k.z) - k.h);
+  for (const p of R.puddles) {                         // 閃避前方地上的芒果醬
+    const dx = p.x-k.x, dz = p.z-k.z, f = dx*Math.sin(k.h)+dz*Math.cos(k.h), l = dx*Math.cos(k.h)-dz*Math.sin(k.h);
+    if (f > 0 && f < 18 && Math.abs(l) < 2) a += l > 0 ? -.25 : .25;
+  }
+  const me = R.karts.find(o => o.player);
+  k.rubber = me ? clamp(1 + (me.dist - k.dist) * .0012, .92, 1.05) : 1; // 橡皮筋:差距越大修正越多
+  return { gas: 1, brake: 0, steer: clamp(a*3, -1, 1), drift: false, item: k.item && k.itemT > 1.5 + (k.id % 3) };
+}
+
+export function step(R, input, dt) {
+  const { track, level } = R, P = track.pts, HALF = track.half, WALL = track.wall;
+  R.events.length = 0;
+  const before = R.t; R.t += dt;
+  if (before < 0 && R.t >= 0) R.events.push(['go']);
+  if (R.t < 0) return;
+  for (const k of R.karts) {
+    const auto = !k.player || k.finish !== null;       // 玩家完賽後由 AI 接手滑行
+    const c = auto ? aiInput(R, k, dt) : input;
+    for (const f of ['boost', 'spin', 'shield']) k[f] = Math.max(0, k[f]-dt);
+    k.itemT += dt;
+    if (c.item && k.item && !k.spin) useItem(R, k);
+
+    const off = Math.abs(k.lat) > HALF + .6;
+    let top = k.top * (auto ? .955 * (k.rubber ?? 1) * (1 - .04*fogAt(level, k.idx)) : 1);
+    if (off && !k.boost) top *= .5;
+    if (k.boost) top *= 1.32;
+    if (k.spin) k.v -= k.v * 2.4 * dt;
+    else if (k.boost) k.v += (top-k.v) * 5 * dt;
+    else if (k.v > top) k.v -= Math.min(k.v-top, 26*dt);
+    else if (c.brake) k.v = Math.max(-9, k.v - (k.v > 0 ? 42 : 14)*dt);
+    else if (c.gas) k.v = Math.min(top, k.v + k.acc * (1.15 - .85*Math.max(0, k.v)/top) * dt);
+    else k.v -= clamp(k.v, -12*dt, 12*dt);
+
+    // 甩尾:按住+轉向進入,方向鎖定;放開時依集氣給加速
+    k.steer += (c.steer - k.steer) * Math.min(1, 10*dt);
+    if (c.drift && !k.drift && Math.abs(c.steer) > .3 && k.v > 16 && !k.spin && !off) { k.drift = Math.sign(c.steer); k.charge = 0; }
+    if (k.drift && (!c.drift || k.v < 12 || k.spin || off)) {
+      const tier = driftTier(k.charge);
+      if (!c.drift && tier && !k.spin) { k.boost = Math.max(k.boost, tier === 2 ? 1.3 : .65); R.events.push(['turbo', k]); }
+      k.drift = 0; k.charge = 0;
+    }
+    if (!k.spin) {
+      let w = k.steer * k.turn * clamp(Math.abs(k.v)/12, 0, 1) * Math.sign(k.v || 1);
+      if (k.drift) { w = k.drift * k.turn * (.8 + .55*k.steer*k.drift); k.charge += dt * (.75 + .5*Math.max(0, k.steer*k.drift)); }
+      k.h = wrap(k.h + w*dt);
+    }
+    k.x += Math.sin(k.h)*k.v*dt; k.z += Math.cos(k.h)*k.v*dt;
+    if (level.wind) {                                  // 車速越快受風越明顯;停著不會被吹走
+      const w = windAt(level, k.idx, R.t) * WIND * clamp(Math.abs(k.v)/20, 0, 1) * dt, g = P[k.idx];
+      k.x += g.tz*w; k.z -= g.tx*w;
+    }
+    if (level.waves) {                                 // 泡到浪:減速並被推往乾的那側;鍋蓋可擋
+      const w = waveAt(level, k.idx, R.t), g = P[k.idx], wet = !!w && w.reach > .1 && k.lat*w.side > waveFront(track, w) && !k.shield;
+      if (wet) { if (k.v > 15) k.v -= (k.v-15) * 2.6 * dt; const q = -w.side*6*dt; k.x += g.tz*q; k.z -= g.tx*q; if (!k.wet) R.events.push(['wet', k]); }
+      k.wet = wet;
+    }
+    k.dist += locate(track, k);
+    if (Math.abs(k.lat) > WALL) {                      // 護欄:推回並把車頭導向賽道方向
+      const g = P[k.idx], push = Math.abs(k.lat)-WALL, s = Math.sign(k.lat);
+      k.x -= g.tz*push*s; k.z += g.tx*push*s; k.lat = WALL*s;
+      const e = wrap(g.h - k.h);
+      if (Math.abs(e) < Math.PI/2) k.h = wrap(k.h + e*5*dt);
+      k.v *= 1 - 1.6*dt;
+    }
+    if (Math.abs(k.lat) < 4) for (const p of level.pads) {
+      const dp = Math.abs(k.idx - p);
+      if (Math.min(dp, N - dp) <= 2 && k.boost < .8) { k.boost = 1; R.events.push(['pad', k]); }
+    }
+    for (const b of R.boxes) if (!b.t && (b.x-k.x)**2+(b.z-k.z)**2 < 4.4) {
+      b.t = 4; R.events.push(['box', k]);
+      if (!k.item) { k.item = pickItem(R, k); k.itemT = 0; }
+    }
+    if (k.finish === null && k.dist >= N*LAPS) { k.finish = R.t; R.events.push(['finish', k]); }
+  }
+  // 車與車互推
+  for (const a of R.karts) for (const b of R.karts) if (a.id < b.id) {
+    const dx = b.x-a.x, dz = b.z-a.z, d = Math.hypot(dx, dz) || .01;
+    if (d < 2 && Math.abs(a.y-b.y) < 3) {
+      const p = (2-d)/2/d; a.x -= dx*p; a.z -= dz*p; b.x += dx*p; b.z += dz*p;
+      if ((a.shield > 0) !== (b.shield > 0) && a.v+b.v > 30) {
+        const victim = a.shield > 0 ? b : a;
+        if (victim.spin <= 0) { hit(R, victim); a.shield = b.shield = 0; }
+      }
+    }
+  }
+  for (const b of R.boxes) b.t = Math.max(0, b.t-dt);
+  // 珍珠:沿賽道滾動,接近前車時追蹤
+  for (const s of R.shots) {
+    s.life -= dt;
+    let prey = null, bestD = 30 * 30;
+    for (const k of R.karts) {
+      if (k === s.owner || ((k.idx - s.idx + N) % N) >= 40) continue;
+      const d = (k.x - s.x) ** 2 + (k.z - s.z) ** 2;
+      if (d < bestD) { bestD = d; prey = k; }
+    }
+    const g = prey ?? track.at(s.idx+6, clamp(s.lat, -6, 6));
+    s.h = wrap(s.h + clamp(wrap(Math.atan2(g.x-s.x, g.z-s.z)-s.h), -4*dt, 4*dt));
+    s.x += Math.sin(s.h)*56*dt; s.z += Math.cos(s.h)*56*dt;
+    locate(track, s);
+    if (Math.abs(s.lat) > WALL) s.life = 0;
+    for (const k of R.karts) if (k !== s.owner && s.life > 0 && (k.x-s.x)**2+(k.z-s.z)**2 < 3.6) { hit(R, k); s.life = 0; }
+  }
+  for (const p of R.puddles) {
+    p.life -= dt;
+    for (const k of R.karts) if (p.life > 0 && (k.x-p.x)**2+(k.z-p.z)**2 < 3.2) { hit(R, k); p.life = 0; }
+  }
+  R.shots = R.shots.filter(s => s.life > 0); R.puddles = R.puddles.filter(s => s.life > 0);
+  [...R.karts].sort((a, b) => (a.finish ?? 1e9) - (b.finish ?? 1e9) || b.dist-a.dist).forEach((k, i) => k.rank = i+1);
+}
+
+// ---------- 盃賽積分 ----------
+export const POINTS = [10, 7, 5, 3];
+export const newCup = () => RACERS.map((_, racer) => ({ racer, pts: 0, ranks: [] }));
+export const scoreCup = (table, karts) => { for (const k of karts) { const r = table[k.racer]; r.pts += POINTS[k.rank-1]; r.ranks.push(k.rank); } };
+// 同分先比冠軍數,再比亞軍數……全同則最後一站名次較前者勝
+export const cupOrder = table => [...table].sort((a, b) => {
+  const n = (r, q) => r.ranks.filter(x => x === q).length;
+  return b.pts-a.pts || n(b, 1)-n(a, 1) || n(b, 2)-n(a, 2) || n(b, 3)-n(a, 3) || a.ranks.at(-1)-b.ranks.at(-1);
+});
