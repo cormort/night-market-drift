@@ -102,6 +102,12 @@ function hit(R, k) {
   k.spin = 1.1; k.boost = 0; k.drift = 0; k.charge = 0;
   R.events.push(['hit', k]);
 }
+// 碰撞只發事件給畫面和音效用,不影響規則;貼著磨的時候 0.4 秒內不重複
+function knock(R, kind, k, force, other) {
+  const key = kind+(other?.id ?? ''), at = k.knock ??= {};
+  if (force > 3 && R.t-(at[key] ?? -9) > .4) R.events.push([kind, k, force, other]);
+  if (force > 3 || kind === 'bump') at[key] = R.t;
+}
 function useItem(R, k) {
   const it = k.item; k.item = null;
   if (it === 'chili') k.boost = Math.max(k.boost, 1.7);
@@ -161,7 +167,7 @@ export function step(R, input, dt) {
     if (c.drift && !k.drift && Math.abs(c.steer) > .3 && k.v > 16 && !k.spin && !off) { k.drift = Math.sign(c.steer); k.charge = 0; }
     if (k.drift && (!c.drift || k.v < 12 || k.spin || off)) {
       const tier = driftTier(k.charge);
-      if (!c.drift && tier && !k.spin) { k.boost = Math.max(k.boost, tier === 2 ? 1.3 : .65); R.events.push(['turbo', k]); }
+      if (!c.drift && tier && !k.spin && !off && k.v >= 12) { k.boost = Math.max(k.boost, tier === 2 ? 1.3 : .65); R.events.push(['turbo', k]); }
       k.drift = 0; k.charge = 0;
     }
     if (!k.spin) {
@@ -182,6 +188,7 @@ export function step(R, input, dt) {
     k.dist += locate(track, k);
     if (Math.abs(k.lat) > WALL) {                      // 護欄:推回並把車頭導向賽道方向
       const g = P[k.idx], push = Math.abs(k.lat)-WALL, s = Math.sign(k.lat);
+      knock(R, 'wall', k, Math.abs(k.v*Math.sin(wrap(k.h-g.h))));
       k.x -= g.tz*push*s; k.z += g.tx*push*s; k.lat = WALL*s;
       const e = wrap(g.h - k.h);
       if (Math.abs(e) < Math.PI/2) k.h = wrap(k.h + e*5*dt);
@@ -201,6 +208,7 @@ export function step(R, input, dt) {
   for (const a of R.karts) for (const b of R.karts) if (a.id < b.id) {
     const dx = b.x-a.x, dz = b.z-a.z, d = Math.hypot(dx, dz) || .01;
     if (d < 2 && Math.abs(a.y-b.y) < 3) {
+      knock(R, 'bump', a, Math.hypot(Math.sin(a.h)*a.v-Math.sin(b.h)*b.v, Math.cos(a.h)*a.v-Math.cos(b.h)*b.v), b);
       const p = (2-d)/2/d; a.x -= dx*p; a.z -= dz*p; b.x += dx*p; b.z += dz*p;
       if ((a.shield > 0) !== (b.shield > 0) && a.v+b.v > 30) {
         const victim = a.shield > 0 ? b : a;
@@ -231,6 +239,17 @@ export function step(R, input, dt) {
   }
   R.shots = R.shots.filter(s => s.life > 0); R.puddles = R.puddles.filter(s => s.life > 0);
   [...R.karts].sort((a, b) => (a.finish ?? 1e9) - (b.finish ?? 1e9) || b.dist-a.dist).forEach((k, i) => k.rank = i+1);
+}
+
+// 追著 k 來的珍珠彈有多近(公尺);和 step 裡的追蹤規則一致:只算前方最近的那台
+export function threat(R, k) {
+  let near = Infinity;
+  for (const s of R.shots) {
+    if (s.owner === k) continue;
+    const far = o => o === s.owner || (o.idx-s.idx+N) % N >= 40 ? Infinity : Math.hypot(o.x-s.x, o.z-s.z), d = far(k);
+    if (d < 30 && d < near && R.karts.every(o => o === k || far(o) >= d)) near = d;
+  }
+  return near;
 }
 
 // ---------- 盃賽積分 ----------

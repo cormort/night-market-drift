@@ -36,13 +36,16 @@ export function makeSfx(ac, out = ac.destination) {
     hit() { tone(760, { to: 130, t: .7, vol: .2, type: 'triangle', vib: 34 }); air(1900, { to: 700, t: .45, vol: .16, q: 5 }); [88, 91, 86].forEach((m, i) => bell(m, .28+i*.13, .07, .3)); },
     splat() { air(1500, { to: 280, t: .24, vol: .42, q: 1.2, a: .002 }); tone(210, { to: 70, t: .16, vol: .3 }); },
     block() { clang(880, .17, .8); tone(170, { to: 80, t: .15, vol: .26 }); },
+    wall() { air(420, { to: 130, t: .22, vol: .5, q: .8, a: .002 }); tone(120, { to: 48, t: .2, vol: .4 }); air(3200, { to: 1500, t: .2, vol: .1, q: 3 }); },
+    bump() { tone(190, { to: 85, t: .13, vol: .4, type: 'triangle' }); air(800, { to: 300, t: .1, vol: .3, a: .002 }); wood(62, .01, .12); },
+    warn() { tone(1175, { t: .09, vol: .14, type: 'triangle' }); tone(1568, { at: .07, t: .1, vol: .14, type: 'triangle' }); },
     wet() { air(500, { to: 1700, t: .7, vol: .36, q: .6, a: .05 }); for (let i = 0; i < 5; i++) { const f = 350+Math.random()*500; tone(f, { to: f*1.9, at: .15+i*.08, t: .08, vol: .13 }); } },
     lap() { [72, 76, 79].forEach((m, i) => wood(m, i*.09, .28)); bell(84, .27, .14, .6); },
     last() { [72, 76, 79, 76, 79, 84].forEach((m, i) => wood(m, i*.08, .28)); bell(88, .5, .16, .9); bell(91, .5, .11, .9); },
     finish() { [[67, 0], [72, .12], [76, .24], [79, .36], [84, .54]].forEach(([m, at]) => { wood(m, at, .28); bell(m, at, .1, .6); }); [72, 76, 79].forEach(m => bell(m, .54, .11, 1.4)); air(6500, { at: .54, t: .9, vol: .06, type: 'highpass' }); },
   };
   // 各音效的音量倍率,以離線錄音量過:比配樂略突出、彼此一致
-  const TRIM = { ui: 1.2, charge: 1.3, count: 1.4, go: .8, pearl: 2, puddle: 1.5, splat: 2.2, hit: 1.8, wet: 2, block: 1.2, lap: .8, last: .75, finish: .6 };
+  const TRIM = { wall: 1.4, bump: 1.7, warn: 1.9, ui: 1.2, charge: 1.3, count: 1.4, go: .8, pearl: 2, puddle: 1.5, splat: 2.2, hit: 1.8, wet: 2, block: 1.2, lap: .8, last: .75, finish: .6 };
   // 引擎:兩顆微微走音的鋸齒波加低音,經低通濾掉刺耳的高頻;輪胎聲:窄頻噪音
   const eng = ac.createGain(), low = ac.createBiquadFilter(), osc = [['sawtooth', 1, .5], ['sawtooth', 1.012, .5], ['triangle', .5, .9]].map(([type, r, v]) => { const o = ac.createOscillator(), g = ac.createGain(); o.type = type; g.gain.value = v; o.connect(g).connect(low); o.start(); return [o, r]; });
   low.Q.value = .5; eng.gain.value = 0; low.connect(eng).connect(lim);

@@ -1,6 +1,6 @@
 // node sim.test.js
 import assert from 'node:assert';
-import { createRace, step, buildTrack, fogAt, windZone, gust, windAt, waveAt, waveFront, newCup, scoreCup, cupOrder, N, HALF, WALL, LAPS, wrap, lapOf } from './sim.js';
+import { createRace, step, threat, buildTrack, fogAt, windZone, gust, windAt, waveAt, waveFront, newCup, scoreCup, cupOrder, N, HALF, WALL, LAPS, wrap, lapOf } from './sim.js';
 import { LEVELS, CUP } from './levels.js';
 const dt = 1/60, idle = { gas: 0, brake: 0, steer: 0, drift: false, item: false };
 let seed = 1; const rnd = () => (seed = seed*16807 % 2147483647) / 2147483647;
@@ -46,6 +46,23 @@ k.charge = 0; k.drift = 1; k.charge = 2;
 step(R, { ...idle, gas: 1 }, dt); assert(k.boost > 1);
 k.shield = 5; R.puddles.push({ x: k.x+.5, z: k.z, y: 0, life: 9 }); step(R, idle, dt); assert(!k.spin && !k.shield);
 R.puddles.push({ x: k.x+.5, z: k.z, y: 0, life: 9 }); step(R, idle, dt); assert(k.spin > 0);
+
+// 衝出路外或太慢時放開甩尾,不能拿到噴射
+for (const [lat, v] of [[HALF+2, 30], [0, 11]]) {
+  R = createRace(L0, T0, 0, rnd); R.t = 0; const c = R.karts.at(-1), g = T0.at(60, lat); R.karts = [c];
+  Object.assign(c, { x: g.x, z: g.z, h: g.h, idx: 60, lat, v, drift: 1, charge: 2 }); step(R, { ...idle, gas: 1 }, dt);
+  assert(!c.boost && !c.drift && !R.events.some(e => e[0] === 'turbo'));
+}
+// 撞護欄、撞車會發事件,貼著磨不會每格都響;珍珠彈只警告被追的那台
+{
+  const Q = createRace(L0, T0, 0, rnd), [c, d] = Q.karts, g = T0.at(60, WALL-.1); Q.karts = [c]; Q.t = 1; let n = 0;
+  Object.assign(c, { player: true, x: g.x, z: g.z, h: g.h+.6, idx: 60, lat: WALL-.1, v: 30 });
+  for (let i = 0; i < 20; i++) { step(Q, idle, dt); n += Q.events.filter(e => e[0] === 'wall').length; } assert.equal(n, 1);
+  Q.karts = [c, d]; d.player = true; const p = T0.at(60); Object.assign(c, { x: p.x, z: p.z, h: p.h, idx: 60, lat: 0, v: 30 }); Object.assign(d, { x: p.x+1, z: p.z, h: p.h, idx: 60, lat: 0, v: 10 });
+  step(Q, idle, dt); assert(Q.events.some(e => e[0] === 'bump'));
+  const near = T0.at(66), far = T0.at(70), s = T0.at(60), owner = {}; Object.assign(c, near, { idx: 66 }); Object.assign(d, far, { idx: 70 }); Q.shots = [{ ...s, idx: 60, owner }];
+  assert(threat(Q, c) < 15 && threat(Q, d) === Infinity); Q.shots[0].owner = c; assert(threat(Q, c) === Infinity && threat(Q, d) < 25);
+}
 
 // 初始 lat 應與起跑格位置一致
 R = createRace(L0, T0, 0, rnd);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { createRace, buildTrack, fogAt, windZone, windAt, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
+import { createRace, buildTrack, threat, fogAt, windZone, windAt, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
 import { makeSfx } from './sfx.js';
 import { LEVELS, CUP, MENU_MUSIC, PODIUM_MUSIC } from './levels.js';
 
@@ -457,15 +457,19 @@ async function loadMusic({ file, a: LOOP_A, len, once }) {
   }
   return b;
 }
-function stopMusic() { wanted = null; if (!musicSrc) return; try { musicSrc.stop(); } catch {} musicSrc.disconnect(); musicSrc = null; }
+function stopMusic() {                                 // 0.2 秒淡出
+  wanted = null; if (!musicSrc) return; const n = ac.currentTime, g = musicSrc.fade.gain;
+  g.cancelScheduledValues(n); g.setTargetAtTime(0, n, .06); musicSrc.stop(n+.3); musicSrc = null;
+}
 async function playMusic(m) {
   stopMusic(); wanted = m; let buf;
   try { buf = await (musicBufs[m.file] ??= loadMusic(m)); }
   catch (e) { delete musicBufs[m.file]; return console.warn('配樂無法播放', e); }
   if (wanted !== m || musicSrc) return;                // 解碼期間已換畫面
   if (!musicGain) { musicGain = ac.createGain(); musicGain.gain.value = .5; musicGain.connect(master); }
-  musicSrc = ac.createBufferSource(); musicSrc.buffer = buf; musicSrc.connect(musicGain);
+  musicSrc = ac.createBufferSource(); musicSrc.buffer = buf; const fade = musicSrc.fade = ac.createGain(); musicSrc.connect(fade).connect(musicGain);
   if (m.once) return musicSrc.start(0, m.a, m.len);
+  fade.gain.value = 0; fade.gain.setTargetAtTime(1, ac.currentTime, .06);
   Object.assign(musicSrc, { loop: true, loopStart: m.a, loopEnd: m.a+m.len });
   musicSrc.playbackRate.value = playing && shownLap === LAPS ? 1.08 : 1;
   musicSrc.start();
@@ -480,6 +484,8 @@ const keys = new Set(); let itemPressed = false;
 const GAME = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'];
 addEventListener('keydown', e => {
   if (!playing) return;
+  if (e.code === 'Escape' && !e.repeat) return pause(!paused);
+  if (paused) return;
   if (GAME.includes(e.code)) e.preventDefault();
   if (e.code === 'KeyE' && !e.repeat) itemPressed = true;
   keys.add(e.code);
@@ -505,11 +511,11 @@ function hold(el, down, move, up) {
   hold($('pad'), e => { const r = $('pad').getBoundingClientRect(); x0 = e.clientX; knob.style.left = `${e.clientX-r.left}px`; knob.style.top = `${e.clientY-r.top}px`; steerTo(0); },
     e => steerTo(e.clientX-x0), () => { steerTo(0); knob.style.left = knob.style.top = ''; });
   for (const [id, code] of [['bDrift', 'Space'], ['bBrake', 'ArrowDown']]) hold($(id), () => keys.add(code), null, () => keys.delete(code));
-  hold($('bItem'), () => { itemPressed = true; }); $('bMute').onclick = toggleMute;
+  hold($('bItem'), () => { itemPressed = true; }); $('bMute').onclick = toggleMute; $('bPause').onclick = () => pause(true);
 }
 
 // ---------- 比賽物件 ----------
-let R, me, playing = false, chosen = 0, dyn, views, boxViews, shotViews, acc = 0, camH = 0, msgT = 0, endTimer = 0;
+let R, me, playing = false, paused = false, shake = 0, danger = Infinity, warnT = 0, chosen = 0, dyn, views, boxViews, shotViews, acc = 0, camH = 0, msgT = 0, endTimer = 0;
 const sparkGeo = new THREE.SphereGeometry(.09, 6, 4), sparks = [], sparkPool = [];
 const boxMat = new THREE.MeshStandardMaterial({ color: 0xffd98a, emissive: 0xffa030, emissiveIntensity: 1.1, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false });
 M.itembox.traverse(o => { if (o.material?.name === 'item_glass') { o.material = boxMat; o.castShadow = false; } });
@@ -625,7 +631,7 @@ const domeMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
   vertexShader: 'varying vec3 n, e, q; void main(){ vec4 m = modelViewMatrix*vec4(position,1.); n = normalMatrix*normal; e = -m.xyz; q = position; gl_Position = projectionMatrix*m; }',
   fragmentShader: 'uniform vec3 c; uniform float a, t; varying vec3 n, e, q; void main(){ float r = pow(1.-abs(dot(normalize(n), normalize(e))), 2.6), s = smoothstep(.93, 1., sin(q.y*5.-t*4.)); gl_FragColor = vec4(c, (r*.95+s*.16+.03)*a); }' });
 const domeGeo = new THREE.SphereGeometry(1, 28, 12, 0, TAU, 0, Math.PI/2);
-const newDome = () => { const d = new THREE.Mesh(domeGeo, domeMat.clone()); d.visible = false; return d; };
+const DOMES = RACERS.map(() => new THREE.Mesh(domeGeo, domeMat.clone()));             // 每個位置一顆,換場重複使用
 function useFx(k, it) {
   const on = views[k.id].o;
   if (it === 'box') { hoop(HUE.gold, 3, { on }); hoop(HUE.gold, 1.7, { on, flat: false, p: [0, 1.2, 0], t: .25 }); fling(glow, 22, HUE.gold, 5, 7, { on, size: .13, t: .7 }); fling(glow, 8, HUE.lamp, 2.5, 3, { on, size: .5, t: .35, g: 0 }); }
@@ -686,15 +692,16 @@ function itemFx(dt, now) {
   });
 }
 
+const trash = [];                                      // 頒獎台專用的貼圖和模型,離開時釋放
 function newRace() {
-  clearTimeout(endTimer); endTimer = 0;
+  clearTimeout(endTimer); endTimer = 0; for (const x of trash.splice(0)) x.dispose();
   if (dyn) scene.remove(dyn);
   dyn = new THREE.Group(); scene.add(dyn); sparks.length = 0; sparkPool.length = 0; itemPressed = false;
   for (const q of [smoke, fire, skid, glow, wave, goo, star]) q.live.length = 0;
   R = createRace(W.level, W.track, chosen); me = R.karts.find(k => k.player); camH = me.h; msgT = 0;
   views = R.karts.map(k => {
     const g = M['kart_'+RACERS[k.racer].id], o = new THREE.Group(), body = g.clone(); o.add(body);
-    const lid = M.lid.clone(); lid.position.y = 2.9; const dome = newDome(); o.add(lid, dome); dyn.add(o);
+    const lid = M.lid.clone(); lid.position.y = 2.9; const dome = DOMES[k.id]; dome.visible = false; o.add(lid, dome); dyn.add(o);
     const fx = FX[k.racer]; fx.glow = fx.burst = 0; body.add(fx.flame); o.add(fx.ring); dyn.add(fx.trail);
     return { o, body, lid, dome, shield: 0, pop: 0, fx, yaw: 0, wheels: body.children.filter(c => c.name.startsWith('wheel_')) };
   });
@@ -728,11 +735,11 @@ function showPodium() {
     const side = new THREE.MeshStandardMaterial({ color: MEDAL[i], roughness: .5 });
     const map = podiumTex(i, H), face = new THREE.MeshStandardMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: .4 });   // 正面背光,補一點自發光
     const b = new THREE.Mesh(new THREE.BoxGeometry(4.2, H+.4, 4.6), [side, side, side, side, face, side]);
-    b.position.set(x, g.y+H/2-.2, z); b.rotation.y = g.h; b.castShadow = b.receiveShadow = true; dyn.add(b);
+    b.position.set(x, g.y+H/2-.2, z); b.rotation.y = g.h; b.castShadow = b.receiveShadow = true; dyn.add(b); trash.push(side, map, face, b.geometry);
   });
   const n = 160, bits = new THREE.InstancedMesh(new THREE.PlaneGeometry(.22, .34), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), n), d = new THREE.Object3D(), c = new THREE.Color();
   const seed = Array.from({ length: n }, (_, i) => { bits.setColorAt(i, c.set(['#ff4a2e', '#ffd166', '#35e0c8', '#ff4fa0', '#fff6e8'][i%5])); return [Math.random()*22-13, Math.random()*12, Math.random()*9-3, Math.random()*6]; });
-  bits.frustumCulled = false; dyn.add(bits);
+  bits.frustumCulled = false; dyn.add(bits); trash.push(bits, bits.geometry, bits.material);
   const [cx, cz] = put(-1.9, 0);
   podium = now => {
     seed.forEach(([l, y, w, p], i) => { const [x, z] = put(l+Math.sin(now+p)*.6, w); d.position.set(x, g.y+12-(now*1.8+y)%12, z); d.rotation.set(now*2+p, now*1.3+p, p); d.updateMatrix(); bits.setMatrixAt(i, d.matrix); });
@@ -757,12 +764,16 @@ const say = (t, d = 1) => { elMsg.replaceChildren(html('span', t > 0 ? 'lan' : '
 const fmt = t => `${Math.floor(t/60)}:${(t%60).toFixed(2).padStart(5, '0')}`;
 let shownLap = 1, count = 0;
 
+const jolt = a => { if (!CALM) shake = Math.max(shake, a); };                            // 鏡頭震動,系統設為減少動態時不做
 function tick() {
   const input = { gas: touch || on('ArrowUp','KeyW'), brake: on('ArrowDown','KeyS'), steer: on('ArrowLeft','KeyA') - on('ArrowRight','KeyD') || touchSteer, drift: !!on('Space'), item: itemPressed };
   itemPressed = false;
   const c = Math.ceil(-R.t); if (R.t < 0 && c !== count && c <= 3 && c > 0) { count = c; say(c); sound('count'); }
   step(R, input, DT);
-  for (const [e, k, it] of R.events) {
+  danger = me.finish === null && !me.shield ? threat(R, me) : Infinity;          // 越近響得越急
+  if ((warnT -= DT) <= 0 && danger < 30) { sound('warn'); warnT = .12+danger*.012; }
+  for (const [e, k, it, other] of R.events) {
+    if (e === 'wall' || e === 'bump') { if (k === me || other === me) { const f = Math.min(1, it/16); sound(e, 0, .35+.65*f); jolt(.15+.4*f); } continue; }
     if (e === 'go') { say('衝！'); sound('go'); }
     if (e === 'pad') ignite(k, BOOST.pad); if (e === 'turbo') ignite(k, FX[k.racer].tier === 2 ? BOOST.big : BOOST.small); if (e === 'use' && it === 'chili') ignite(k, BOOST.chili);
     if (e === 'use') useFx(k, it); if (e === 'box' || e === 'hit') useFx(k, e);
@@ -770,12 +781,13 @@ function tick() {
     if (e === 'box') sound('box');
     if (e === 'use') sound(it);
     if (e === 'pad') sound('pad'); if (e === 'turbo') sound('turbo', FX[k.racer].tier === 2);
+    if (e === 'hit') jolt(.8); if (e === 'wet' || e === 'block') jolt(.4); if (e === 'pad' || e === 'turbo' || e === 'use' && it === 'chili') jolt(.25);
     if (e === 'hit') { sound('hit'); say('打滑！', .8); }
     if (e === 'wet') { sound('wet'); say('泡水了！', .8); }
     if (e === 'block') { sound('block'); say('擋住！', .8); }
     if (e === 'finish') { sound('finish'); say('完賽！', 2); clearTimeout(endTimer); endTimer = setTimeout(results, 2200); }
   }
-  const l = lapOf(me); if (l > shownLap) { shownLap = l; if (l === LAPS && musicSrc) musicSrc.playbackRate.value = 1.08; say(l === LAPS ? '最後一圈！' : `第 ${l} 圈`, 1.4); sound(l === LAPS ? 'last' : 'lap'); }
+  const l = lapOf(me); if (l > shownLap) { shownLap = l; if (l === LAPS && musicSrc) musicSrc.playbackRate.setTargetAtTime(1.08, ac.currentTime, .25); say(l === LAPS ? '最後一圈！' : `第 ${l} 圈`, 1.4); sound(l === LAPS ? 'last' : 'lap'); }
   for (const k of R.karts) {
     if (k.drift) FX[k.racer].tier = driftTier(k.charge);
     if (k.boost) spark(k, Math.random() < .5 ? .45 : -.45, FX[k.racer].ember, 2.5, .55, .55);
@@ -823,6 +835,7 @@ function draw(dt, now) {
     camH = wrap(camH + wrap(me.h - camH) * Math.min(1, 5.5*dt));
     camera.position.set(me.x - Math.sin(camH)*7.6, me.y+3.9, me.z - Math.cos(camH)*7.6);
     camera.lookAt(me.x + Math.sin(camH)*5, me.y+1.4, me.z + Math.cos(camH)*5);
+    if (shake > .01) { camera.translateX(Math.sin(now*61)*shake*.16); camera.translateY(Math.sin(now*47+1)*shake*.2); camera.rotateZ(Math.sin(now*39)*shake*.012); shake *= Math.exp(-7*dt); }
     nextFov = camera.fov + ((me.boost ? 78 : 64) + (camera.aspect < 1 ? 16 : 0) - camera.fov) * Math.min(1, 5*dt);
   } else if (podium) podium(now);
   else {                                               // 選單:繞著選中的車轉
@@ -835,9 +848,9 @@ function draw(dt, now) {
   sun.position.set(me.x+L.sunPos[0], me.y+L.sunPos[1], me.z+L.sunPos[2]); sun.target.position.set(me.x, me.y, me.z);
 }
 
-const elLapN = $('lapN'), elTime = $('time'), elRankN = $('rankN'), elRankOf = $('rankOf'), elSpdN = $('spdN'), elItem = $('item'), elWind = $('wind');
+const elLapN = $('lapN'), elTime = $('time'), elRankN = $('rankN'), elRankOf = $('rankOf'), elSpdN = $('spdN'), elItem = $('item'), elWind = $('wind'), elWarn = $('warn'), elPause = $('pause');
 const elHud = $('hud'), elMenu = $('menu'), elEnd = $('end'), mapCtx = $('map').getContext('2d'); mapCtx.scale(2, 2);
-let lastLap = -1, lastRank = -1, lastSpd = -1, lastItem, lastTime = '', lastWind = '';
+let lastLap = -1, lastRank = -1, lastSpd = -1, lastItem, lastTime = '', lastWind = '', lastWarn = '';
 function hud() {
   const l = lapOf(me), spd = Math.round(Math.abs(me.v)*3.2), tm = fmt(Math.max(0, me.finish ?? R.t));
   if (l !== lastLap) { lastLap = l; elLapN.textContent = `第 ${l} / ${LAPS} 圈`; $('pips').replaceChildren(...Array.from({ length: LAPS }, (_, i) => html('i', i < l ? 'on' : ''))); }
@@ -846,6 +859,7 @@ function hud() {
   if (spd !== lastSpd) { lastSpd = spd; elSpdN.textContent = spd; elSpdN.parentNode.style.setProperty('--v', Math.min(1, spd/150)); }   // 加速時極速約 150
   if (me.item !== lastItem) { lastItem = me.item; elItem.replaceChildren(...(me.item ? [icon(me.item), html('b', '', ITEM_LABEL[me.item]), html('kbd', '', 'E')] : [])); elHud.classList.toggle('has', !!me.item); elItem.setAttribute('aria-label', ITEM_LABEL[me.item] ?? ''); }
   elHud.classList.toggle('boost', me.boost > 0);
+  const wn = danger < 30 ? me.item === 'lid' ? '⚠ 珍珠彈！快開鍋蓋' : '⚠ 珍珠彈來襲' : ''; if (wn !== lastWarn) { lastWarn = wn; elWarn.textContent = wn; elWarn.hidden = !wn; }
   const wz = windZone(W.level, me.idx) || windZone(W.level, (me.idx+12) % N);     // 進風區前就先提示方向
   let wv = null; if (W.level.waves) for (const f of [0, 14, 28]) if ((wv = waveAt(W.level, (me.idx+f) % N, R.t))?.warn) break; else wv = null;
   elWind.hidden = !wz && !wv; elWind.classList.toggle('wave', !!wv);
@@ -872,17 +886,32 @@ function showResults(title, sub, rows) {
     li.append(html('span', 'no', i+1), Object.assign(new Image(), { src: SHOT[r.id], alt: '' }), n, v); return li;
   }));
 }
+// 最佳紀錄只存在這台裝置:每關完賽秒數、盃賽最高分 cup、奪冠次數 wins
+let best = {}; try { const b = JSON.parse(localStorage.nmdBest); for (const k in b) if (b[k] > 0) best[k] = b[k]; } catch {}
+function badge(id, pre, text, post = '') { const c = id === 'cup' ? $('cup') : $('c_'+id); let b = c.querySelector('.best'); if (!b) c.append(b = html('i', 'best')); b.replaceChildren(html('s', '', pre), text, html('s', '', post)); }   // 窄畫面只留中間的數字
+function showBest() { for (const l of LEVELS) if (best[l.id]) badge(l.id, '最佳 ', fmt(best[l.id])); if (best.cup) badge('cup', '最高 ', `${best.cup} 分`, best.wins ? `・冠軍 ${best.wins} 次` : ''); }
+function record(id, v, better) { if (best[id] && !better(v, best[id])) return false; best[id] = v; return true; }
+function saveBest() { try { localStorage.nmdBest = JSON.stringify(best); } catch {} showBest(); }
+
+// 暫停:Esc 或 ⏸。完賽後的滑行不能暫停
+function pause(on) {
+  if (!playing || on === paused || on && me.finish !== null) return;
+  paused = on; elPause.hidden = !on; keys.clear(); touchSteer = 0; musicGain?.gain.setTargetAtTime(on ? .15 : .5, ac.currentTime, .08);
+  if (on) { sfx?.stop(); $('pRetry').hidden = !!cup; $('pQuit').textContent = cup ? '退出盃賽' : '回選單'; $('pGo').focus(); } else document.activeElement?.blur();
+}
 function results() {
   if (!playing) return;
+  const fresh = record(W.level.id, me.finish, (a, b) => a < b), mark = `　${fresh ? '🎉 新紀錄' : '最佳'} ${fmt(best[W.level.id])}`;
   playing = false; stopMusic(); sfx?.stop(); keys.clear(); touchSteer = 0; elHud.hidden = true; elEnd.hidden = false;
   if (cup) {
     scoreCup(cup.table, R.karts); const last = cup.i === CUP.length-1;
-    showResults(`第 ${me.rank} 名`, `夜市盃第 ${cup.i+1} 站・${W.level.name}　目前總積分`, cupOrder(cup.table).map(r => [r.racer, `共 ${r.pts} 分`, `+${POINTS[r.ranks.at(-1)-1]}`]));
+    if (last) { record('cup', cup.table[chosen].pts, (a, b) => a > b); if (cupOrder(cup.table)[0].racer === chosen) best.wins = (best.wins ?? 0)+1; }
+    showResults(`第 ${me.rank} 名`, `夜市盃第 ${cup.i+1} 站・${W.level.name}${mark}　目前總積分`, cupOrder(cup.table).map(r => [r.racer, `共 ${r.pts} 分`, `+${POINTS[r.ranks.at(-1)-1]}`]));
     $('again').textContent = last ? '看頒獎' : `下一站：${LEVELS[cupLevel(cup.i+1)].name}`; $('quit').hidden = last;
-  } else showResults(me.rank === 1 ? '冠軍！' : `第 ${me.rank} 名`, W.level.name, [...R.karts].sort((a, b) => a.rank-b.rank).map(k => [k.racer, k.finish ? fmt(k.finish) : '尚未完賽']));
-  $('again').focus();
+  } else showResults(me.rank === 1 ? '冠軍！' : `第 ${me.rank} 名`, W.level.name+mark, [...R.karts].sort((a, b) => a.rank-b.rank).map(k => [k.racer, k.finish ? fmt(k.finish) : '尚未完賽']));
+  saveBest(); $('again').focus();
 }
-function start() { if (cupMode && !cup) { cup = { i: 0, table: newCup() }; setLevel(cupLevel(0)); } audioOn(); newRace(); shownLap = 1; count = 0; acc = 0; lastLap = lastRank = lastSpd = -1; lastItem = undefined; lastTime = lastWind = ''; keys.clear(); playing = true; playMusic(W.level.music); elMenu.hidden = elEnd.hidden = true; elHud.hidden = false; document.activeElement?.blur(); }
+function start() { pause(false); if (cupMode && !cup) { cup = { i: 0, table: newCup() }; setLevel(cupLevel(0)); } audioOn(); newRace(); shownLap = 1; count = 0; acc = 0; lastLap = lastRank = lastSpd = -1; lastItem = undefined; lastTime = lastWind = lastWarn = ''; elWarn.hidden = true; shake = 0; danger = Infinity; keys.clear(); playing = true; playMusic(W.level.music); elMenu.hidden = elEnd.hidden = true; elHud.hidden = false; document.activeElement?.blur(); }
 
 const html = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
 const card = (id, art, name, ...rest) => { const b = document.createElement('button'), n = html('b', '', name); b.id = 'c_'+id; b.style.setProperty('--c', CARD[id]); b.append(art, n, ...rest); return b; };
@@ -912,25 +941,25 @@ LEVELS.forEach((l, i) => {                             // 路線圖,方向與比
 setLevel(0); $('levels').children[0].setAttribute('aria-pressed', true);
 $('pick').children[0].click();
 $('start').textContent = '開賽'; $('start').disabled = false; $('start').onclick = start;
-function toMenu() { cup = null; elEnd.hidden = true; elEnd.classList.remove('podium'); $('again').textContent = '再來一場'; $('quit').hidden = true; elMenu.hidden = false; if (cupMode) setLevel(cupLevel(0)); newRace(); playMusic(MENU_MUSIC); }
+function toMenu() { pause(false); playing = false; sfx?.stop(); elHud.hidden = true; cup = null; elEnd.hidden = true; elEnd.classList.remove('podium'); $('again').textContent = '再來一場'; $('quit').hidden = true; elMenu.hidden = false; if (cupMode) setLevel(cupLevel(0)); newRace(); playMusic(MENU_MUSIC); }
 $('again').onclick = () => {
   if (!cup) return toMenu();
   if (cup.i === CUP.length-1) return showPodium();
   setLevel(cupLevel(++cup.i)); start();
 };
-$('quit').onclick = toMenu;
+$('quit').onclick = $('pQuit').onclick = toMenu; $('pGo').onclick = () => pause(false); $('pRetry').onclick = start; showBest();
 // 瀏覽器規定要先有操作才能出聲:第一次點按或按鍵時開始選單音樂
 for (const t of ['click', 'keydown']) addEventListener(t, () => { if (ac || elMenu.hidden) return; audioOn(); playMusic(MENU_MUSIC); });
-addEventListener('click', e => { if (e.target.closest?.('#menu button, #end button, #update button')) sound('ui'); });
-document.addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });   // 切到別的分頁就安靜
+addEventListener('click', e => { if (e.target.closest?.('#menu button, #end button, #pause button, #update button')) sound('ui'); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); if (ac) document.hidden ? ac.suspend() : ac.resume(); });   // 切到別的分頁就安靜
 
-let last = performance.now();
+let last = performance.now(), clock = 0;
 const FRAME = 1000/60; let due = 0;                    // 預設 60 fps:更新率更高的螢幕跳過多的格
 renderer.setAnimationLoop(now => {
   if (now < due-2) return; due = Math.min(Math.max(due+FRAME, now), now+FRAME);
-  const dt = Math.min(.1, (now-last)/1000); last = now;
+  const dt = paused ? 0 : Math.min(.1, (now-last)/1000); last = now; clock += dt;
   if (playing) for (acc += dt; acc >= DT; acc -= DT) tick();
-  draw(dt, now/1000); if (playing) hud();
+  draw(dt, clock); if (playing && !paused) hud();
   renderer.render(scene, camera);
 });
-if (location.hostname === 'localhost') window.dbg = { get sfx() { return sfx; }, get music() { return { ac, master, src: musicSrc, gain: musicGain, buf: musicSrc?.buffer }; }, get R() { return R; }, get me() { return me; }, renderer, keys, tick, draw, hud, camera, scene };
+if (location.hostname === 'localhost') window.dbg = { get sfx() { return sfx; }, get music() { return { ac, master, src: musicSrc, gain: musicGain, buf: musicSrc?.buffer }; }, get R() { return R; }, get me() { return me; }, get paused() { return paused; }, get shake() { return shake; }, results, showPodium, toMenu, renderer, keys, tick, draw, hud, camera, scene };
