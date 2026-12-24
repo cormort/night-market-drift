@@ -22,7 +22,8 @@ canvas{display:block}body>canvas{position:fixed;inset:0;width:100%;height:100%;z
 button small{display:block;color:#ffb84d}button[aria-pressed=true]{border-color:#ffd166;background:#5a2a6e}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 p{margin:0;font-weight:500;line-height:1.8}kbd{font:inherit;font-weight:800;padding:1px 8px;border-radius:6px;background:#fff6e8;color:#1b1440}
 .t{display:none}
-body.touch{touch-action:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+html,body,canvas{touch-action:none}
+body.touch{-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
 body.touch .t{display:block}body.touch .k{display:none}
 #mMute{position:absolute;top:14px;right:calc(env(safe-area-inset-right) + 14px);width:48px;height:48px;padding:0;border-radius:50%;font-size:20px}#menu,#end{overflow:auto;place-content:safe center;touch-action:pan-y}
 #hud .t{pointer-events:auto;touch-action:none}
@@ -84,6 +85,28 @@ h1::before{content:"";position:absolute;left:0;right:0;top:0;height:44px;backgro
 /* 新版提醒:只在選單出現,不打斷比賽和盃賽 */
 #update{position:fixed;z-index:5;left:50%;translate:-50%;bottom:calc(env(safe-area-inset-bottom) + 16px);display:flex;align-items:center;gap:10px;padding:10px 12px 10px 20px;border-radius:99px;border:2px solid #ffd166;background:#1b1440f2;box-shadow:0 4px 0 #0d0826,0 0 22px #ff7a1a90;white-space:nowrap}#update button{padding:7px 16px;border-radius:99px;font-size:16px;min-height:44px}#update #upGo{background:#c4321d;border-color:#ffd166}body.touch #update{left:calc(env(safe-area-inset-left) + 8px);translate:none;bottom:auto;top:calc(env(safe-area-inset-top) + 8px)}#menu[hidden]~#update,#update[hidden]{display:none}
 </style>
+<script>
+// iPad 連點會放大頁面,而且網頁無法把比例改回去。所以:碰到的當下就攔住(touchend 才攔太晚),按鈕的點擊自己補;
+// 萬一還是放大了,點按鈕以外的地方,就把整個遊戲反向縮小、對齊看得到的範圍
+{ const vv = window.visualViewport, root = document.documentElement, own = new Set(); let last = 0, s0 = 1, fit = false;
+  const zoomed = () => vv.scale > s0*1.02, refit = () => {
+    if (!zoomed()) fit = false;
+    root.style.cssText = fit ? `width:${vv.width*vv.scale/s0}px;height:${vv.height*vv.scale/s0}px;transform-origin:0 0;transform:translate(${vv.offsetLeft}px,${vv.offsetTop}px) scale(${s0/vv.scale})` : '';
+  };
+  addEventListener('touchstart', e => {
+    if (!e.cancelable || e.target.closest?.('#menu,#end,#update') && e.timeStamp-last > 500) return;    // 選單的第一下照常,才能捲動
+    e.preventDefault(); for (const t of e.changedTouches) own.add(t.identifier);
+  }, { passive: false });
+  addEventListener('touchend', e => {
+    last = e.timeStamp; const b = e.target.closest?.('button');
+    for (const t of e.changedTouches) if (own.delete(t.identifier) && b?.contains(document.elementFromPoint(t.clientX, t.clientY))) b.click();
+    if (!b && zoomed()) { fit = true; refit(); }
+  });
+  addEventListener('touchcancel', e => { for (const t of e.changedTouches) own.delete(t.identifier); });
+  addEventListener('gesturestart', e => e.preventDefault());
+  for (const t of ['resize', 'scroll']) vv.addEventListener(t, refit);
+}
+</script>
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js"}}</script></head><body>
 <div id="hud" hidden><div id="lap"><span id="lapN"></span><small id="pips"></small><div id="time"></div></div><div id="item" role="img" aria-label=""></div><div id="wind" hidden></div><canvas id="map" width="380" height="380"></canvas>
 <div id="rank"><span id="rankN" class="lan"></span><small id="rankOf"></small></div><div id="speed"><span id="spdN"></span><small>km/h</small></div><div id="msg" role="status"></div>
