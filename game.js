@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { createRace, buildTrack, fogAt, windZone, windAt, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
+import { makeSfx } from './sfx.js';
 import { LEVELS, CUP, MENU_MUSIC, PODIUM_MUSIC } from './levels.js';
 
 const $ = id => document.getElementById(id), DT = 1/60, TAU = Math.PI * 2;
@@ -428,7 +429,8 @@ function setLevel(i) {
 }
 
 // ---------- 音效 ----------
-let ac, engine, engGain;
+let ac, sfx;
+const sound = (name, arg, vol) => sfx?.play(name, vol, arg), near = o => Math.max(0, 1-Math.hypot(o.x-me.x, o.z-me.z)/45);   // 別台車:越遠越小聲
 // 生成的曲子有收尾與靜音,所以不整首循環:播到 a+len 無縫跳回 a(levels.js 的 music,整數小節)
 const getMute = () => { try { return localStorage.nmdMute === '1'; } catch { return false; } };
 const setMute = v => { try { localStorage.nmdMute = v ? '1' : '0'; } catch {} };
@@ -456,7 +458,6 @@ async function loadMusic({ file, a: LOOP_A, len, once }) {
   return b;
 }
 function stopMusic() { wanted = null; if (!musicSrc) return; try { musicSrc.stop(); } catch {} musicSrc.disconnect(); musicSrc = null; }
-function stopEngine() { if (ac && engGain) engGain.gain.setTargetAtTime(0, ac.currentTime, .08); }
 async function playMusic(m) {
   stopMusic(); wanted = m; let buf;
   try { buf = await (musicBufs[m.file] ??= loadMusic(m)); }
@@ -471,14 +472,7 @@ async function playMusic(m) {
 }
 function audioOn() {
   if (ac) return ac.resume();
-  ac = new AudioContext(); engine = ac.createOscillator(); engine.type = 'sawtooth';
-  const f = ac.createBiquadFilter(); f.frequency.value = 420; engGain = ac.createGain(); engGain.gain.value = 0;
-  engine.connect(f).connect(engGain).connect(ac.destination); engine.start();
-}
-function beep(a, b, t = .15, type = 'square', vol = .07) {
-  if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(), n = ac.currentTime;
-  o.type = type; o.frequency.setValueAtTime(a, n); o.frequency.exponentialRampToValueAtTime(b, n+t);
-  g.gain.setValueAtTime(vol, n); g.gain.exponentialRampToValueAtTime(.0001, n+t); o.connect(g).connect(ac.destination); o.start(); o.stop(n+t);
+  ac = new AudioContext(); sfx = makeSfx(ac);
 }
 
 // ---------- 輸入 ----------
@@ -589,6 +583,7 @@ const fire = quads(130, { map: softTex([[32, 32, 32, .7], [32, 32, 14, 1]]), ble
 const drift = { tier: 0, flash: 0, last: [] }, vA = new THREE.Vector3(), vB = new THREE.Vector3(), eyeX = new THREE.Vector3(), eyeY = new THREE.Vector3(), eyeZ = new THREE.Vector3();
 function driftFx(k, v, dt, now) {                      // 煙和火花的位置是相對車子的,才不會一放出來就衝到鏡頭前
   const on = playing && k.drift, tier = on ? driftTier(k.charge) : 0, c = DRIFT[tier], s = Math.sin(k.h), co = Math.cos(k.h), up = tier > drift.tier, jit = a => (Math.random()-.5)*a, some = rate => rate*dt + Math.random() | 0;
+  if (up) sound('charge', tier);
   drift.flash = up ? 1 : Math.max(0, drift.flash-3*dt); drift.tier = tier;
   smoke.m.position.copy(v.o.position); fire.m.position.copy(v.o.position); camera.matrixWorld.extractBasis(eyeX, eyeY, eyeZ);
   const vel = (back, out, y) => new THREE.Vector3(-s*back - co*out*k.drift, y, -co*back + s*out*k.drift);        // 往後、往彎外甩
@@ -642,6 +637,7 @@ function useFx(k, it) {
   if (it === 'break') { hoop(HUE.steel, 4.2, { on }); hoop(HUE.white, 2.2, { on, flat: false, p: [0, 1.2, 0], t: .22 }); fling(glow, 34, HUE.steel, 9, 7, { on, p: [0, 1.4, 0], size: .13, t: .6 }); fling(glow, 14, HUE.gold, 7, 8, { on, p: [0, 1.4, 0], size: .1, t: .7 }); }
 }
 function splash(s, pearl) {                            // 打中時跟著被打中的車,玩家才看得到
+  sound('splat', 0, near(s));
   const k = R.karts.find(k => (k.x-s.x)**2+(k.z-s.z)**2 < 12), on = k && views[k.id].o, p = k ? [s.x-k.x, .5, s.z-k.z] : [s.x, s.y+.5, s.z], o = { on, p, y: k ? .05 : s.y+.08, t: 1.1 };
   hoop(pearl ? HUE.tea : HUE.mango, 3, { on, p: [p[0], p[1]-.35, p[2]] });
   fling(goo, 26, pearl ? HUE.tea : HUE.mango, 6, 8, { ...o, size: .22 }); fling(goo, 12, pearl ? HUE.pearl : HUE.pulp, 5, 9, { ...o, size: .17 });
@@ -764,22 +760,22 @@ let shownLap = 1, count = 0;
 function tick() {
   const input = { gas: touch || on('ArrowUp','KeyW'), brake: on('ArrowDown','KeyS'), steer: on('ArrowLeft','KeyA') - on('ArrowRight','KeyD') || touchSteer, drift: !!on('Space'), item: itemPressed };
   itemPressed = false;
-  const c = Math.ceil(-R.t); if (R.t < 0 && c !== count && c <= 3 && c > 0) { count = c; say(c); beep(440, 440, .15); }
+  const c = Math.ceil(-R.t); if (R.t < 0 && c !== count && c <= 3 && c > 0) { count = c; say(c); sound('count'); }
   step(R, input, DT);
   for (const [e, k, it] of R.events) {
-    if (e === 'go') { say('衝！'); beep(880, 880, .4); }
+    if (e === 'go') { say('衝！'); sound('go'); }
     if (e === 'pad') ignite(k, BOOST.pad); if (e === 'turbo') ignite(k, FX[k.racer].tier === 2 ? BOOST.big : BOOST.small); if (e === 'use' && it === 'chili') ignite(k, BOOST.chili);
     if (e === 'use') useFx(k, it); if (e === 'box' || e === 'hit') useFx(k, e);
-    if (k !== me) continue;
-    if (e === 'box') beep(600, 1300, .15);
-    if (e === 'use') beep(it === 'chili' ? 200 : 700, it === 'chili' ? 900 : 300, .3);
-    if (e === 'turbo' || e === 'pad') beep(220, 990, .35, 'sawtooth');
-    if (e === 'hit') { beep(500, 60, .6); say('打滑！', .8); }
-    if (e === 'wet') { beep(260, 90, .45, 'sawtooth', .05); say('泡水了！', .8); }
-    if (e === 'block') { beep(1500, 1200, .2, 'triangle'); say('擋住！', .8); }
-    if (e === 'finish') { say('完賽！', 2); clearTimeout(endTimer); endTimer = setTimeout(results, 2200); }
+    if (k !== me) { if (e === 'use' || e === 'hit' || e === 'block') sound(e === 'use' ? it : e, 0, .4*near(k)); continue; }
+    if (e === 'box') sound('box');
+    if (e === 'use') sound(it);
+    if (e === 'pad') sound('pad'); if (e === 'turbo') sound('turbo', FX[k.racer].tier === 2);
+    if (e === 'hit') { sound('hit'); say('打滑！', .8); }
+    if (e === 'wet') { sound('wet'); say('泡水了！', .8); }
+    if (e === 'block') { sound('block'); say('擋住！', .8); }
+    if (e === 'finish') { sound('finish'); say('完賽！', 2); clearTimeout(endTimer); endTimer = setTimeout(results, 2200); }
   }
-  const l = lapOf(me); if (l > shownLap) { shownLap = l; if (l === LAPS && musicSrc) musicSrc.playbackRate.value = 1.08; say(l === LAPS ? '最後一圈！' : `第 ${l} 圈`, 1.4); beep(660, 990, .3); }
+  const l = lapOf(me); if (l > shownLap) { shownLap = l; if (l === LAPS && musicSrc) musicSrc.playbackRate.value = 1.08; say(l === LAPS ? '最後一圈！' : `第 ${l} 圈`, 1.4); sound(l === LAPS ? 'last' : 'lap'); }
   for (const k of R.karts) {
     if (k.drift) FX[k.racer].tier = driftTier(k.charge);
     if (k.boost) spark(k, Math.random() < .5 ? .45 : -.45, FX[k.racer].ember, 2.5, .55, .55);
@@ -862,7 +858,7 @@ function hud() {
   for (const k of R.karts) if (k !== me) { mapCtx.beginPath(); mapCtx.arc(W.map.x(k.x), W.map.z(k.z), 5.5, 0, TAU); mapCtx.fillStyle = CARD[RACERS[k.racer].id]; mapCtx.fill(); mapCtx.stroke(); }
   mapCtx.save(); mapCtx.translate(W.map.x(me.x), W.map.z(me.z)); mapCtx.rotate(-me.h);                                // 自己:指向車頭方向的箭頭
   mapCtx.beginPath(); mapCtx.moveTo(0, -11); mapCtx.lineTo(8, 8); mapCtx.lineTo(0, 4); mapCtx.lineTo(-8, 8); mapCtx.closePath(); mapCtx.fillStyle = '#ff4a2e'; mapCtx.strokeStyle = '#fff6e8'; mapCtx.fill(); mapCtx.stroke(); mapCtx.restore();
-  if (ac) { engine.frequency.setTargetAtTime(48+Math.abs(me.v)*4.2, ac.currentTime, .05); engGain.gain.setTargetAtTime(.045, ac.currentTime, .1); }
+  sfx?.drive(me.v, me.boost > 0, me.drift && !me.spin);
 }
 
 // 完賽、盃賽積分、頒獎共用:燈籠標題 + 成績卡。rows = [車手編號, 成績, 這站得分?],依名次排列
@@ -878,7 +874,7 @@ function showResults(title, sub, rows) {
 }
 function results() {
   if (!playing) return;
-  playing = false; stopMusic(); stopEngine(); keys.clear(); touchSteer = 0; elHud.hidden = true; elEnd.hidden = false;
+  playing = false; stopMusic(); sfx?.stop(); keys.clear(); touchSteer = 0; elHud.hidden = true; elEnd.hidden = false;
   if (cup) {
     scoreCup(cup.table, R.karts); const last = cup.i === CUP.length-1;
     showResults(`第 ${me.rank} 名`, `夜市盃第 ${cup.i+1} 站・${W.level.name}　目前總積分`, cupOrder(cup.table).map(r => [r.racer, `共 ${r.pts} 分`, `+${POINTS[r.ranks.at(-1)-1]}`]));
@@ -925,6 +921,7 @@ $('again').onclick = () => {
 $('quit').onclick = toMenu;
 // 瀏覽器規定要先有操作才能出聲:第一次點按或按鍵時開始選單音樂
 for (const t of ['click', 'keydown']) addEventListener(t, () => { if (ac || elMenu.hidden) return; audioOn(); playMusic(MENU_MUSIC); });
+addEventListener('click', e => { if (e.target.closest?.('#menu button, #end button, #update button')) sound('ui'); });
 document.addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });   // 切到別的分頁就安靜
 
 let last = performance.now();
@@ -936,4 +933,4 @@ renderer.setAnimationLoop(now => {
   draw(dt, now/1000); if (playing) hud();
   renderer.render(scene, camera);
 });
-if (location.hostname === 'localhost') window.dbg = { get music() { return { ac, src: musicSrc, gain: musicGain, buf: musicSrc?.buffer }; }, get R() { return R; }, get me() { return me; }, renderer, keys, tick, draw, hud, camera, scene };
+if (location.hostname === 'localhost') window.dbg = { get sfx() { return sfx; }, get music() { return { ac, src: musicSrc, gain: musicGain, buf: musicSrc?.buffer }; }, get R() { return R; }, get me() { return me; }, renderer, keys, tick, draw, hud, camera, scene };
