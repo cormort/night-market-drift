@@ -113,10 +113,11 @@ function towing(R, k) {
   return R.karts.some(o => { const dx = o.x-k.x, dz = o.z-k.z, f = dx*s+dz*c; return o !== k && f > TOW.near && f < TOW.far && Math.abs(dx*c-dz*s) < TOW.wide && o.v > 15 && Math.abs(o.y-k.y) < 3; });
 }
 
+export const spinTime = k => 1.1*(k.tough ?? 1);      // 打滑秒數;畫面用同一個值算轉角,頭尾才會對準
 function hit(R, k) {
   if (k.spin > 0) return;
   if (k.shield > 0) { k.shield = 0; R.events.push(['block', k]); return; }
-  k.spin = 1.1*(k.tough ?? 1); k.boost = 0; k.drift = 0; k.charge = 0;
+  k.spin = spinTime(k); k.boost = 0; k.drift = 0; k.charge = 0;
   R.events.push(['hit', k]);
 }
 // 碰撞只發事件給畫面和音效用,不影響規則;貼著磨的時候 0.4 秒內不重複

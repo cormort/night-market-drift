@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rig, pose } from './rig.js';
 import { GLTFLoader } from './vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { createRace, buildTrack, threat, TOW, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
+import { createRace, buildTrack, threat, spinTime, TOW, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
 import { makeSfx } from './sfx.js';
 import { LEVELS, CUP, MENU_MUSIC, PODIUM_MUSIC } from './levels.js';
 
@@ -476,7 +476,7 @@ async function playMusic(m) {
   try { buf = await (musicBufs[m.file] ??= loadMusic(m)); }
   catch (e) { delete musicBufs[m.file]; return console.warn('配樂無法播放', e); }
   if (wanted !== m || musicSrc) return;                // 解碼期間已換畫面
-  if (!musicGain) { musicGain = ac.createGain(); musicGain.gain.value = .5; musicGain.connect(master); }
+  if (!musicGain) { musicGain = ac.createGain(); musicGain.gain.value = paused ? .15 : .5; musicGain.connect(master); }
   musicSrc = ac.createBufferSource(); musicSrc.buffer = buf; const fade = musicSrc.fade = ac.createGain(); musicSrc.connect(fade).connect(musicGain);
   if (m.once) return musicSrc.start(0, m.a, m.len);
   fade.gain.value = 0; fade.gain.setTargetAtTime(1, ac.currentTime, .06);
@@ -824,7 +824,7 @@ function draw(dt, now) {
     const v = views[i], ahead = pts[(k.idx+2)%N].y, behind = pts[(k.idx-2+N)%N].y;
     v.o.position.set(k.x, k.y + .03, k.z); v.o.rotation.set(-Math.atan2(ahead-behind, track.step*4)*Math.cos(wrap(pts[k.idx].h-k.h)), k.h, 0, 'YXZ');
     v.yaw += (k.drift*.42 - v.yaw) * Math.min(1, 9*dt);
-    v.body.rotation.y = v.yaw + (k.spin ? k.spin/1.1*Math.PI*4 : 0);
+    v.body.rotation.y = v.yaw + (k.spin ? k.spin/spinTime(k)*Math.PI*4 : 0);
     v.body.rotation.z = k.steer*.085*Math.min(1, Math.abs(k.v)/20);
     v.body.rotation.x += ((k.boost ? -.045 : 0) - v.body.rotation.x) * Math.min(1, 8*dt);
     v.body.position.y = Math.abs(k.lat) > track.half+.6 && Math.abs(k.v) > 3 ? Math.random()*.1 : 0;
