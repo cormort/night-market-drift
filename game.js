@@ -435,10 +435,10 @@ const sound = (name, arg, vol) => sfx?.play(name, vol, arg), near = o => Math.ma
 const getMute = () => { try { return localStorage.nmdMute === '1'; } catch { return false; } };
 const setMute = v => { try { localStorage.nmdMute = v ? '1' : '0'; } catch {} };
 const musicBufs = {};                                  // 檔名 → 解碼中的 Promise
-let musicSrc, musicGain, wanted, muted = getMute();
+let musicSrc, musicGain, master, wanted, muted = getMute();
 function toggleMute() {
-  muted = !muted; setMute(muted); if (musicGain) musicGain.gain.value = muted ? 0 : .5;
-  for (const id of ['bMute', 'mMute']) $(id).textContent = muted ? '🔇' : '🎵';
+  muted = !muted; setMute(muted); if (master) master.gain.value = +!muted;   // 配樂和音效一起關
+  for (const id of ['bMute', 'mMute']) $(id).textContent = muted ? '🔇' : '🔊';
 }
 if (muted) $('bMute').textContent = $('mMute').textContent = '🔇';
 $('mMute').onclick = toggleMute;
@@ -463,7 +463,7 @@ async function playMusic(m) {
   try { buf = await (musicBufs[m.file] ??= loadMusic(m)); }
   catch (e) { delete musicBufs[m.file]; return console.warn('配樂無法播放', e); }
   if (wanted !== m || musicSrc) return;                // 解碼期間已換畫面
-  if (!musicGain) { musicGain = ac.createGain(); musicGain.gain.value = muted ? 0 : .5; musicGain.connect(ac.destination); }
+  if (!musicGain) { musicGain = ac.createGain(); musicGain.gain.value = .5; musicGain.connect(master); }
   musicSrc = ac.createBufferSource(); musicSrc.buffer = buf; musicSrc.connect(musicGain);
   if (m.once) return musicSrc.start(0, m.a, m.len);
   Object.assign(musicSrc, { loop: true, loopStart: m.a, loopEnd: m.a+m.len });
@@ -472,7 +472,7 @@ async function playMusic(m) {
 }
 function audioOn() {
   if (ac) return ac.resume();
-  ac = new AudioContext(); sfx = makeSfx(ac);
+  ac = new AudioContext(); master = ac.createGain(); master.gain.value = +!muted; master.connect(ac.destination); sfx = makeSfx(ac, master);
 }
 
 // ---------- 輸入 ----------
@@ -933,4 +933,4 @@ renderer.setAnimationLoop(now => {
   draw(dt, now/1000); if (playing) hud();
   renderer.render(scene, camera);
 });
-if (location.hostname === 'localhost') window.dbg = { get sfx() { return sfx; }, get music() { return { ac, src: musicSrc, gain: musicGain, buf: musicSrc?.buffer }; }, get R() { return R; }, get me() { return me; }, renderer, keys, tick, draw, hud, camera, scene };
+if (location.hostname === 'localhost') window.dbg = { get sfx() { return sfx; }, get music() { return { ac, master, src: musicSrc, gain: musicGain, buf: musicSrc?.buffer }; }, get R() { return R; }, get me() { return me; }, renderer, keys, tick, draw, hud, camera, scene };

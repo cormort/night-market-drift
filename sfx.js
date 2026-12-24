@@ -1,11 +1,11 @@
 // 音效全部即時合成,不用音檔。ac 可以是 OfflineAudioContext,方便錄下來量音量
 const NOTE = n => 440*2**((n-69)/12);                  // MIDI 音高
-export function makeSfx(ac) {
+export function makeSfx(ac, out = ac.destination) {
   const bus = ac.createGain(), wet = ac.createGain(), room = ac.createConvolver(), lim = ac.createDynamicsCompressor();
   const buf = (sec, f, ch = 1) => { const b = ac.createBuffer(ch, sec*ac.sampleRate, ac.sampleRate); for (let c = 0; c < ch; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = f(i/d.length); } return b; };
   const hiss = buf(1.5, () => Math.random()*2-1); room.buffer = buf(.9, x => (Math.random()*2-1)*(1-x)**4, 2);   // 短短的街道回音
   lim.threshold.value = -14; lim.ratio.value = 6; lim.attack.value = .002; lim.release.value = .12;
-  bus.gain.value = 1.35; wet.gain.value = .22; bus.connect(lim); bus.connect(wet).connect(room).connect(lim); lim.connect(ac.destination);
+  bus.gain.value = 1.35; wet.gain.value = .22; bus.connect(lim); bus.connect(wet).connect(room).connect(lim); lim.connect(out);
 
   let loud = 1;                                        // 這次播放的音量倍率(別台車的聲音隨距離變小)
   const env = (at, t, vol, a) => { const g = ac.createGain(), n = ac.currentTime+at; g.gain.setValueAtTime(0, n); g.gain.linearRampToValueAtTime(vol*loud, n+a); g.gain.exponentialRampToValueAtTime(vol*loud*.003, n+t); g.connect(bus); return [g, n]; };
