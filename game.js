@@ -552,7 +552,7 @@ const lines = (() => {                                 // 掛在鏡頭前、沿�
   }
   const m = glowMesh(pos, lum, idx, new THREE.Color(0xfff3dc)); m.material.depthTest = false; m.material.opacity = 0; m.renderOrder = 9; camera.add(m); scene.add(camera); return m;
 })();
-function ignite(k, c) { const f = FX[k.racer]; f.color.set(c); f.burst = 1; if (f.glow < .05) f.path.length = 0; }
+function ignite(k, c) { const f = FX[k.racer]; f.hot = c === BOOST.chili; f.color.set(c); f.burst = 1; if (f.glow < .05) f.path.length = 0; }
 function boostFx(k, f, dt, now) {
   const on = playing && k.boost > 0;
   f.glow += ((on ? 1 : 0) - f.glow) * Math.min(1, (on ? 14 : 6)*dt); f.burst = Math.max(0, f.burst-2.6*dt);
@@ -612,17 +612,95 @@ function driftFx(k, v, dt, now) {                      // 煙和火花的位置�
   fire.run(dt, (o, l) => { o.p.addScaledVector(o.v, dt); o.v.y -= 16*dt; if (o.p.y < .04) o.v.y = Math.abs(o.v.y)*.4; fire.put(o.p, vA.copy(o.v).multiplyScalar(.03), vB.crossVectors(o.v, eyeZ).setLength(.075), o.c, Math.min(1, l*2)); });
 }
 
+// ---------- 道具特效:光、光圈、濺汁、星星;所有車共用四次繪製 ----------
+const V3 = THREE.Vector3, tint = c => new THREE.Color(c), any = Math.random;
+const glow = quads(500, { map: fire.m.material.map, blending: THREE.AdditiveBlending, fog: false, ...NEAR });
+const wave = quads(32, { map: canvasTex(128, 128, c => { const g = c.createRadialGradient(64, 64, 34, 64, 64, 63); g.addColorStop(0, '#fff0'); g.addColorStop(.72, '#ffffff70'); g.addColorStop(.86, '#fff'); g.addColorStop(1, '#fff0'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }), blending: THREE.AdditiveBlending, fog: false, ...NEAR });
+const goo = quads(260, { map: canvasTex(64, 64, c => { const g = c.createRadialGradient(24, 22, 2, 32, 32, 30); g.addColorStop(0, '#fff'); g.addColorStop(.3, '#f0f0f0'); g.addColorStop(1, '#cfcfcf'); c.fillStyle = g; c.beginPath(); c.arc(32, 32, 30, 0, TAU); c.fill(); }), ...NEAR });
+const star = quads(80, { map: canvasTex(64, 64, c => { c.beginPath(); for (let i = 0; i < 10; i++) { const a = i*Math.PI/5-Math.PI/2, q = i % 2 ? 13 : 28; c.lineTo(32+Math.cos(a)*q, 33+Math.sin(a)*q); } c.closePath(); c.lineJoin = 'round'; c.lineWidth = 5; c.strokeStyle = '#c8641a'; c.stroke(); c.fillStyle = '#fff'; c.fill(); }), fog: false, ...NEAR });
+goo.m.renderOrder = 1; wave.m.renderOrder = glow.m.renderOrder = 2; star.m.renderOrder = 3;
+const HUE = { gold: tint(0xffb038), lamp: tint(0xff8a24), red: tint(0xff3a10), steel: tint(0x8fdcff), white: tint(0xfff2d8), tea: tint(0xf3cfa0), brew: tint(0xb8642a), pearl: tint(0x3a1c14), mango: tint(0xff9a0c), pulp: tint(0xffd23c), star: tint(0xffdc4a) };
+const UPX = new V3(1, 0, 0), UPZ = new V3(0, 0, 1), vC = new V3();
+// on:跟著哪台車跑(位置相對於車);y:地面高度,濺汁落地後留在路上
+function fling(q, n, c, out, up, { p = [0, .8, 0], on, y = .05, size = .2, t = .6, g = 14 } = {}) {
+  while (n--) { const a = any()*TAU, w = .35+any()*.65; q.add({ p: new V3(...p), v: new V3(Math.sin(a)*out*w, up*(.3+any()*.7), Math.cos(a)*out*w), c, on, y, g, size: size*(.6+any()*.8), t: t*(.6+any()*.4), spin: any()*TAU }); }
+}
+const hoop = (c, size, { p = [0, .12, 0], on, flat = true, t = .45 } = {}) => wave.add({ p: new V3(...p), c, on, flat, size, t });
+const domeMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { c: { value: HUE.steel }, a: { value: 1 }, t: { value: 0 } },
+  vertexShader: 'varying vec3 n, e, q; void main(){ vec4 m = modelViewMatrix*vec4(position,1.); n = normalMatrix*normal; e = -m.xyz; q = position; gl_Position = projectionMatrix*m; }',
+  fragmentShader: 'uniform vec3 c; uniform float a, t; varying vec3 n, e, q; void main(){ float r = pow(1.-abs(dot(normalize(n), normalize(e))), 2.6), s = smoothstep(.93, 1., sin(q.y*5.-t*4.)); gl_FragColor = vec4(c, (r*.95+s*.16+.03)*a); }' });
+const domeGeo = new THREE.SphereGeometry(1, 28, 12, 0, TAU, 0, Math.PI/2);
+const newDome = () => { const d = new THREE.Mesh(domeGeo, domeMat.clone()); d.visible = false; return d; };
+function useFx(k, it) {
+  const on = views[k.id].o;
+  if (it === 'box') { hoop(HUE.gold, 3, { on }); hoop(HUE.gold, 1.7, { on, flat: false, p: [0, 1.2, 0], t: .25 }); fling(glow, 22, HUE.gold, 5, 7, { on, size: .13, t: .7 }); fling(glow, 8, HUE.lamp, 2.5, 3, { on, size: .5, t: .35, g: 0 }); }
+  if (it === 'chili') { hoop(HUE.red, 4, { on }); fling(glow, 26, HUE.red, 5, 6, { on, size: .5, t: .5, g: -4 }); fling(glow, 20, HUE.gold, 7, 8, { on, size: .12, t: .7 }); }
+  if (it === 'pearl') { const p = [Math.sin(k.h)*2, .8, Math.cos(k.h)*2]; hoop(HUE.tea, 1.7, { on, p, flat: false, t: .3 }); fling(goo, 12, HUE.tea, 3.5, 4, { on, p, size: .13 }); }
+  if (it === 'puddle') { const p = [-Math.sin(k.h)*2, .5, -Math.cos(k.h)*2]; fling(goo, 18, HUE.mango, 3.5, 5, { on, p, size: .16, t: .8 }); }
+  if (it === 'lid') { hoop(HUE.steel, 3.4, { on }); fling(glow, 16, HUE.steel, 3, 6, { on, size: .13, t: .7, g: 4 }); }
+  if (it === 'hit') { hoop(HUE.white, 2.1, { on, flat: false, p: [0, 1, 0], t: .22 }); fling(star, 9, HUE.star, 5, 8, { on, size: .32, t: .9 }); }
+  if (it === 'break') { hoop(HUE.steel, 4.2, { on }); hoop(HUE.white, 2.2, { on, flat: false, p: [0, 1.2, 0], t: .22 }); fling(glow, 34, HUE.steel, 9, 7, { on, p: [0, 1.4, 0], size: .13, t: .6 }); fling(glow, 14, HUE.gold, 7, 8, { on, p: [0, 1.4, 0], size: .1, t: .7 }); }
+}
+function splash(s, pearl) {                            // 打中時跟著被打中的車,玩家才看得到
+  const k = R.karts.find(k => (k.x-s.x)**2+(k.z-s.z)**2 < 12), on = k && views[k.id].o, p = k ? [s.x-k.x, .5, s.z-k.z] : [s.x, s.y+.5, s.z], o = { on, p, y: k ? .05 : s.y+.08, t: 1.1 };
+  hoop(pearl ? HUE.tea : HUE.mango, 3, { on, p: [p[0], p[1]-.35, p[2]] });
+  fling(goo, 26, pearl ? HUE.tea : HUE.mango, 6, 8, { ...o, size: .22 }); fling(goo, 12, pearl ? HUE.pearl : HUE.pulp, 5, 9, { ...o, size: .17 });
+}
+function shieldFx(k, v, dt, now) {
+  const up = k.shield > 0, u = v.dome.material.uniforms;
+  if (v.shield > .3 && !up) useFx(k, 'break');         // 被打掉或撞掉;時間到則只是淡出
+  v.shield = k.shield; v.pop = up ? v.pop + (1-v.pop)*Math.min(1, 9*dt) : 0;
+  v.dome.visible = up; if (!up) return;
+  const end = k.shield < 1.6 ? .55+.45*Math.sin(now*13) : 1, z = v.pop*(1+.02*Math.sin(now*5));     // 快到期時明暗閃動
+  v.dome.scale.set(1.9*z, 2.5*z, 2.2*z); u.a.value = end*v.pop; u.t.value = now; v.lid.scale.setScalar(v.pop);
+  for (let i = 0; i < 3; i++) { const a = now*2.6+i*TAU/3; glow.put(vC.set(Math.sin(a)*1.95, .9+.35*Math.sin(now*3+i*2), Math.cos(a)*2.1).add(v.o.position), vA.copy(eyeX).multiplyScalar(.26), vB.copy(eyeY).multiplyScalar(.26), HUE.white, .8*end); }
+}
+function itemFx(dt, now) {
+  camera.matrixWorld.extractBasis(eyeX, eyeY, eyeZ);
+  const face = (q, p, z, c, a) => q.put(p, vA.copy(eyeX).multiplyScalar(z), vB.copy(eyeY).multiplyScalar(z), c, a), flat = (q, p, z, c, a) => q.put(p, vA.copy(UPX).multiplyScalar(z), vB.copy(UPZ).multiplyScalar(z), c, a);
+  const turned = (q, p, z, c, a, r) => { const s = Math.sin(r)*z, k = Math.cos(r)*z; q.put(p, vA.copy(eyeX).multiplyScalar(k).addScaledVector(eyeY, s), vB.copy(eyeX).multiplyScalar(-s).addScaledVector(eyeY, k), c, a); };
+  R.karts.forEach((k, i) => {
+    const v = views[i], at = v.o.position; shieldFx(k, v, dt, now);
+    if (k.spin) for (let j = 0; j < 5; j++) { const a = now*6+j*TAU/5; turned(star, vC.set(Math.sin(a)*1.15, 2.5+.12*Math.sin(a*2), Math.cos(a)*1.15).add(at), .3, HUE.star, Math.min(1, k.spin*4), Math.sin(now*5+j)*.4); }
+    if (k.boost && v.fx.hot && any() < 45*dt) fling(glow, 1, any() < .5 ? HUE.red : HUE.lamp, 1.6, 3, { on: v.o, p: [(any()-.5)*1.4-Math.sin(k.h), .5, (any()-.5)*1.4-Math.cos(k.h)], size: .4, t: .4, g: -6 });
+  });
+  R.boxes.forEach((b, i) => {
+    const o = boxViews[i], z = o.userData.z = b.t ? 0 : (o.userData.z ?? 1) + (1-(o.userData.z ?? 1))*Math.min(1, 8*dt); o.scale.setScalar(Math.max(.01, z)); if (b.t) return;
+    const p = .85+.15*Math.sin(now*3+i); face(glow, o.position, 1.7*z*p, HUE.lamp, .3); flat(glow, vC.set(b.x, b.y+.08, b.z), 1.5*z*p, HUE.gold, .3);
+  });
+  for (const [s, o] of shotViews) {
+    if ('owner' in s) {
+      const q = o.userData.last ?? o.position; face(glow, o.position, 1.3, HUE.brew, .7);
+      for (let j = 0; j < 4; j++) glow.add({ p: new V3().lerpVectors(q, o.position, j/4), v: new V3(), g: 0, y: -99, c: HUE.brew, dim: .4, size: .55, t: .3 });
+      if (any() < 40*dt) fling(goo, 1, any() < .3 ? HUE.pearl : HUE.tea, 1.5, 3, { p: o.position.toArray(), y: s.y+.08, size: .13, t: .7 });
+      o.userData.last = o.position.clone();
+    } else {
+      const z = o.userData.z = (o.userData.z ?? .1) + (1-(o.userData.z ?? .1))*Math.min(1, 9*dt), u = (now*.8+s.x) % 1; o.scale.setScalar(Math.max(.01, z*Math.min(1, s.life)));
+      flat(wave, vC.set(s.x, s.y+.1, s.z), .8+u*1.1, HUE.mango, (1-u)*1.4*Math.min(1, s.life));
+      if (any() < 5*dt) fling(goo, 1, HUE.pulp, .7, 3.2, { p: [s.x, s.y+.15, s.z], y: s.y+.08, size: .11, t: .6 });
+    }
+  }
+  const place = o => o.on ? vC.copy(o.p).add(o.on.position) : vC.copy(o.p), move = o => { o.v.y -= o.g*dt; o.p.addScaledVector(o.v, dt); if (o.p.y > o.y) return; o.p.y = o.y; if (o.v.y < 0) o.v.y *= -.4; };
+  glow.run(dt, (o, l) => { move(o); face(glow, place(o), o.size*(.4+.6*l), o.c, Math.min(1, l*1.6)*(o.dim ?? 1)); });
+  wave.run(dt, (o, l) => { const z = o.size*(1-l*l*.85); (o.flat ? flat : face)(wave, place(o), z, o.c, l); });
+  star.run(dt, (o, l) => { move(o); turned(star, place(o), o.size, o.c, Math.min(1, l*3), o.spin+now*7); });
+  goo.run(dt, (o, l) => {
+    if (!o.down) { o.v.y -= o.g*dt; o.p.addScaledVector(o.v, dt); if (o.p.y <= o.y) { o.p.y = o.y; if (o.on) o.p.add(o.on.position); o.on = null; o.down = 1; } }
+    (o.down ? flat : face)(goo, place(o), o.size*(o.down ? 1.5 : 1), o.c, Math.min(1, l*3));
+  });
+}
+
 function newRace() {
   clearTimeout(endTimer); endTimer = 0;
   if (dyn) scene.remove(dyn);
   dyn = new THREE.Group(); scene.add(dyn); sparks.length = 0; sparkPool.length = 0; itemPressed = false;
-  smoke.live.length = fire.live.length = skid.live.length = 0;
+  for (const q of [smoke, fire, skid, glow, wave, goo, star]) q.live.length = 0;
   R = createRace(W.level, W.track, chosen); me = R.karts.find(k => k.player); camH = me.h; msgT = 0;
   views = R.karts.map(k => {
     const g = M['kart_'+RACERS[k.racer].id], o = new THREE.Group(), body = g.clone(); o.add(body);
-    const lid = M.lid.clone(); lid.position.y = 2.9; o.add(lid); dyn.add(o);
+    const lid = M.lid.clone(); lid.position.y = 2.9; const dome = newDome(); o.add(lid, dome); dyn.add(o);
     const fx = FX[k.racer]; fx.glow = fx.burst = 0; body.add(fx.flame); o.add(fx.ring); dyn.add(fx.trail);
-    return { o, body, lid, fx, yaw: 0, wheels: body.children.filter(c => c.name.startsWith('wheel_')) };
+    return { o, body, lid, dome, shield: 0, pop: 0, fx, yaw: 0, wheels: body.children.filter(c => c.name.startsWith('wheel_')) };
   });
   boxViews = R.boxes.map(b => {                        // 道具箱:竹籠燈
     const o = M.itembox.clone(), c = M.chili.clone();
@@ -691,6 +769,7 @@ function tick() {
   for (const [e, k, it] of R.events) {
     if (e === 'go') { say('衝！'); beep(880, 880, .4); }
     if (e === 'pad') ignite(k, BOOST.pad); if (e === 'turbo') ignite(k, FX[k.racer].tier === 2 ? BOOST.big : BOOST.small); if (e === 'use' && it === 'chili') ignite(k, BOOST.chili);
+    if (e === 'use') useFx(k, it); if (e === 'box' || e === 'hit') useFx(k, e);
     if (k !== me) continue;
     if (e === 'box') beep(600, 1300, .15);
     if (e === 'use') beep(it === 'chili' ? 200 : 700, it === 'chili' ? 900 : 300, .3);
@@ -737,9 +816,10 @@ function draw(dt, now) {
       if (!o) { o = M['owner' in s ? 'pearl' : 'puddle'].clone(); dyn.add(o); shotViews.set(s, o); }
       o.position.set(s.x, s.y + ('owner' in s ? .6 : .06), s.z); if ('owner' in s) { o.rotation.order = 'YXZ'; o.rotation.y = s.h; o.rotation.x += 14*dt; }
     }
-    for (const [s, o] of shotViews) if (!liveShots.has(s)) { dyn.remove(o); shotViews.delete(s); }
+    for (const [s, o] of shotViews) if (!liveShots.has(s)) { if (s.life === 0) splash(s, 'owner' in s); dyn.remove(o); shotViews.delete(s); }
   }
 
+  itemFx(dt, now);
   const rush = playing && me.boost && !CALM ? .5 : 0; lines.material.opacity += (rush - lines.material.opacity) * Math.min(1, 7*dt); lines.visible = lines.material.opacity > .01; lines.position.z = now*46 % 12;
 
   let nextFov = 50;
