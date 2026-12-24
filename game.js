@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rig, pose } from './rig.js';
 import { GLTFLoader } from './vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { createRace, buildTrack, threat, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
+import { createRace, buildTrack, threat, TOW, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
 import { makeSfx } from './sfx.js';
 import { LEVELS, CUP, MENU_MUSIC, PODIUM_MUSIC } from './levels.js';
 
@@ -533,7 +533,7 @@ const liveShots = new Set();
 
 // ---------- 衝刺特效:噴焰、輪後光帶、點火光環、速度線 ----------
 // 頂點色 = 亮度(0 為透明,>1 會白熱),顏色由材質決定;每台車一組,換場重複使用
-const BOOST = { chili: 0xff4a14, pad: 0xffa51e, small: 0x22d8f0, big: 0xff3fb4 }, TRAIL = 18, CALM = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const BOOST = { chili: 0xff4a14, pad: 0xffa51e, small: 0x22d8f0, big: 0xff3fb4, slip: 0xbfe9ff }, TRAIL = 18, CALM = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const glowMesh = (pos, lum, idx, color) => {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(lum.flatMap(l => [l, l, l]), 3)); g.setIndex(idx);
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })); m.material.color = color; m.frustumCulled = false; m.visible = false; return m;
@@ -779,17 +779,22 @@ let shownLap = 1, count = 0;
 const jolt = a => { if (!CALM) shake = Math.max(shake, a); };                            // 鏡頭震動,系統設為減少動態時不做
 function tick() {
   const input = { gas: touch || on('ArrowUp','KeyW'), brake: on('ArrowDown','KeyS'), steer: on('ArrowLeft','KeyA') - on('ArrowRight','KeyD') || touchSteer, drift: !!on('Space'), item: itemPressed };
-  itemPressed = false;
+  itemPressed = false; const ready = me.start;
   const c = Math.ceil(-R.t); if (R.t < 0 && c !== count && c <= 3 && c > 0) { count = c; say(c); sound('count'); }
   step(R, input, DT);
+  if (me.start !== ready && R.t < 0) sound(me.start > 0 ? 'charge' : 'stall', me.start);          // 倒數時按了甩尾:馬上聽得出成功還是熄火
   danger = me.finish === null && !me.shield ? threat(R, me) : Infinity;          // 越近響得越急
   if ((warnT -= DT) <= 0 && danger < 30) { sound('warn'); warnT = .12+danger*.012; }
   for (const [e, k, it, other] of R.events) {
     if (e === 'wall' || e === 'bump') { if (k === me || other === me) { const f = Math.min(1, it/16); sound(e, 0, .35+.65*f); jolt(.15+.4*f); } continue; }
     if (e === 'go') { say('衝！'); sound('go'); }
+    if (e === 'rocket') ignite(k, it === 2 ? BOOST.big : BOOST.small); if (e === 'slip') ignite(k, BOOST.slip);
     if (e === 'pad') ignite(k, BOOST.pad); if (e === 'turbo') ignite(k, FX[k.racer].tier === 2 ? BOOST.big : BOOST.small); if (e === 'use' && it === 'chili') ignite(k, BOOST.chili);
     if (e === 'use') { useFx(k, it); views[R.karts.indexOf(k)].act = 1; } if (e === 'box' || e === 'hit') useFx(k, e);
     if (k !== me) { if (e === 'use' || e === 'hit' || e === 'block') sound(e === 'use' ? it : e, 0, .4*near(k)); continue; }
+    if (e === 'rocket') { sound('turbo', it === 2); say(it === 2 ? '完美起跑！' : '起跑加速！', 1.2); jolt(.25); }
+    if (e === 'stall') say('熄火了！', 1.2);
+    if (e === 'slip') { sound('turbo'); say('尾流加速！', .7); jolt(.25); }
     if (e === 'box') sound('box');
     if (e === 'use') sound(it);
     if (e === 'pad') sound('pad'); if (e === 'turbo') sound('turbo', FX[k.racer].tier === 2);
@@ -843,7 +848,7 @@ function draw(dt, now) {
   }
 
   itemFx(dt, now);
-  const rush = playing && me.boost && !CALM ? .5 : 0; lines.material.opacity += (rush - lines.material.opacity) * Math.min(1, 7*dt); lines.visible = lines.material.opacity > .01; lines.position.z = now*46 % 12;
+  const rush = playing && !CALM ? me.boost ? .5 : me.tow/TOW.need*.35 : 0; lines.material.opacity += (rush - lines.material.opacity) * Math.min(1, 7*dt); lines.visible = lines.material.opacity > .01; lines.position.z = now*46 % 12;
 
   let nextFov = 50;
   if (playing) {
@@ -890,7 +895,7 @@ function hud() {
   mapCtx.beginPath(); mapCtx.moveTo(0, -11); mapCtx.lineTo(8, 8); mapCtx.lineTo(0, 4); mapCtx.lineTo(-8, 8); mapCtx.closePath(); mapCtx.fillStyle = '#ff4a2e'; mapCtx.strokeStyle = '#fff6e8'; mapCtx.fill(); mapCtx.stroke(); mapCtx.restore();
   sfx?.drive(me.v, me.boost > 0, me.drift && !me.spin);
   const A = W.level.air; let surge = 0; for (const f of [-15, 0, 15, 30]) surge = Math.max(surge, waveAt(W.level, (me.idx+f+N) % N, R.t)?.reach ?? 0);
-  sfx?.ambience(A.wind + Math.abs(windAt(W.level, me.idx, R.t))*.8, A.rain ?? 0, (A.sea ?? 0) + surge*.9);
+  sfx?.ambience(A.wind + Math.abs(windAt(W.level, me.idx, R.t))*.8 + me.tow/TOW.need*.6, A.rain ?? 0, (A.sea ?? 0) + surge*.9);
 }
 
 // 完賽、盃賽積分、頒獎共用:燈籠標題 + 成績卡。rows = [車手編號, 成績, 這站得分?],依名次排列
@@ -929,7 +934,7 @@ function results() {
   } else showResults(me.rank === 1 ? '冠軍！' : `第 ${me.rank} 名`, W.level.name+mark, [...R.karts].sort((a, b) => a.rank-b.rank).map(k => [k.racer, k.finish ? fmt(k.finish) : '尚未完賽']));
   saveBest(); $('again').focus();
 }
-function start() { pause(false); if (cupMode && !cup) { cup = { i: 0, table: newCup() }; setLevel(cupLevel(0)); } audioOn(); newRace(); shownLap = 1; count = 0; acc = 0; lastLap = lastRank = lastSpd = -1; lastItem = undefined; lastTime = lastWind = lastWarn = ''; elWarn.hidden = true; shake = 0; danger = Infinity; keys.clear(); playing = true; playMusic(W.level.music); elMenu.hidden = elEnd.hidden = true; elHud.hidden = false; document.activeElement?.blur(); }
+function start() { pause(false); elMsg.textContent = ''; if (cupMode && !cup) { cup = { i: 0, table: newCup() }; setLevel(cupLevel(0)); } audioOn(); newRace(); shownLap = 1; count = 0; acc = 0; lastLap = lastRank = lastSpd = -1; lastItem = undefined; lastTime = lastWind = lastWarn = ''; elWarn.hidden = true; shake = 0; danger = Infinity; keys.clear(); playing = true; playMusic(W.level.music); elMenu.hidden = elEnd.hidden = true; elHud.hidden = false; document.activeElement?.blur(); }
 
 const html = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
 const card = (id, art, name, ...rest) => { const b = document.createElement('button'), n = html('b', '', name); b.id = 'c_'+id; b.style.setProperty('--c', CARD[id]); b.append(art, n, ...rest); return b; };
@@ -941,7 +946,7 @@ RACERS.forEach((r, i) => {
   }
   const [who, car] = r.name.split('・'), b = card(r.id, Object.assign(new Image(), { src: SHOT[r.id], alt: '' }), who, html('small', 'car', car), bars);
   b.children[1].append(html('small', '', r.tag));
-  b.onclick = () => { chosen = i; [...$('pick').children].forEach((x, j) => x.setAttribute('aria-pressed', j === i)); newRace(); };
+  b.onclick = () => { chosen = i; $('skill').textContent = `${who}・${r.skill}`; [...$('pick').children].forEach((x, j) => x.setAttribute('aria-pressed', j === i)); newRace(); };
   $('pick').append(b);
 });
 LEVELS.forEach((l, i) => {                             // 路線圖,方向與比賽小地圖相同

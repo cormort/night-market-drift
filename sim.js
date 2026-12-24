@@ -72,11 +72,12 @@ function locate(track, o, span = 12) {
   return d;
 }
 
+// 特長:mass 撞車時的份量、chargeRate 甩尾集氣倍率、towRate 尾流蓄力倍率、tough 打滑時間倍率;沒寫的都是 1
 export const RACERS = [
-  { id: 'bear',     name: '黑熊・蒸籠號',   tag: '極速', top: 35.5, acc: 14, turn: 1.45 },
-  { id: 'cat',      name: '石虎・珍奶號',   tag: '均衡', top: 34.5, acc: 17, turn: 1.6 },
-  { id: 'magpie',   name: '藍鵲・鳳梨酥號', tag: '加速', top: 33.8, acc: 22, turn: 1.6 },
-  { id: 'pangolin', name: '穿山甲・芒果冰號', tag: '過彎', top: 34, acc: 17, turn: 1.8 },
+  { id: 'bear',     name: '黑熊・蒸籠號',   tag: '極速', top: 35.5, acc: 14, turn: 1.45, mass: 1.8, skill: '重量級：撞車時把對手頂開' },
+  { id: 'cat',      name: '石虎・珍奶號',   tag: '均衡', top: 34.7, acc: 17, turn: 1.6, chargeRate: 1.3, skill: '靈巧：甩尾集氣比較快' },
+  { id: 'magpie',   name: '藍鵲・鳳梨酥號', tag: '加速', top: 34.3, acc: 22, turn: 1.6, towRate: 2.4, skill: '乘風：尾流蓄力比較快' },
+  { id: 'pangolin', name: '穿山甲・芒果冰號', tag: '過彎', top: 34, acc: 17, turn: 1.8, tough: .65, skill: '硬殼：打滑很快就恢復' },
 ];
 export const ITEMS = ['chili', 'pearl', 'puddle', 'lid'];
 
@@ -88,18 +89,34 @@ export function createRace(level, track, playerRacer = 0, rnd = Math.random) {
     const back = -4 - i*3, lat = i % 2 ? -3 : 3, g = at(back, lat);
     return { ...RACERS[r], id: i, racer: r, player: i === lineup.length-1, x: g.x, z: g.z, y: g.y, h: g.h, v: 0,
       idx: (back+N) % N, lat, dist: back, drift: 0, charge: 0, boost: 0, spin: 0, shield: 0, item: null, itemT: 0,
-      lane: 0, laneT: 0, steer: 0, finish: null, rank: i+1 };
+      lane: 0, laneT: 0, steer: 0, finish: null, rank: i+1, tow: 0, start: null, held: false };
   });
-  const boxes = level.boxes.flatMap(i => [-5.4,-1.8,1.8,5.4].map(l => ({ ...at(i, l), t: 0 })));
+  const boxes = level.boxes.flatMap(i => [-5.4,-1.8,1.8,5.4].map(l => ({ ...at(i, l), idx: i, lat: l, t: 0 })));
   return { level, track, t: -3.5, karts, boxes, shots: [], puddles: [], events: [], rnd };
 }
 export const lapOf = k => clamp(Math.floor(k.dist / N) + 1, 1, LAPS);
 export const driftTier = c => c > 1.9 ? 2 : c > .8 ? 1 : 0;
 
+// 起跑:倒數時按一下甩尾鍵。最後 START.best 秒內最好,數到 1 之後都算成功,更早按會熄火;只看第一下
+export const START = { good: 1, best: .45 };
+const startGrade = t => t > -START.best ? 2 : t > -START.good ? 1 : -1;
+function launch(R, k) {
+  if (!k.start) return;
+  if (k.start > 0) k.boost = k.start === 2 ? .7 : .35; else k.stall = .7;
+  R.events.push([k.start > 0 ? 'rocket' : 'stall', k, k.start]);
+}
+// 尾流:緊跟在別台車正後方約 1 秒就衝出去;離開車尾蓄力會慢慢退掉
+export const TOW = { near: 2.5, far: 15, wide: 1.8, need: 1.1, boost: .6 };
+function towing(R, k) {
+  if (k.v < 20 || k.boost || k.spin || k.drift) return false;
+  const s = Math.sin(k.h), c = Math.cos(k.h);
+  return R.karts.some(o => { const dx = o.x-k.x, dz = o.z-k.z, f = dx*s+dz*c; return o !== k && f > TOW.near && f < TOW.far && Math.abs(dx*c-dz*s) < TOW.wide && o.v > 15 && Math.abs(o.y-k.y) < 3; });
+}
+
 function hit(R, k) {
   if (k.spin > 0) return;
   if (k.shield > 0) { k.shield = 0; R.events.push(['block', k]); return; }
-  k.spin = 1.1; k.boost = 0; k.drift = 0; k.charge = 0;
+  k.spin = 1.1*(k.tough ?? 1); k.boost = 0; k.drift = 0; k.charge = 0;
   R.events.push(['hit', k]);
 }
 // 碰撞只發事件給畫面和音效用,不影響規則;貼著磨的時候 0.4 秒內不重複
@@ -121,9 +138,19 @@ function pickItem(R, k) {                              // 落後者較容易拿�
   let r = R.rnd() * w.reduce((a, b) => a+b);
   return ITEMS[w.findIndex(x => (r -= x) < 0)] ?? 'chili';
 }
+// 電腦車手的目標路線:手上沒道具就對準前方的道具箱(各挑離自己最近的一個),再來是加速板
+function target(R, k) {
+  if (!k.item) {
+    let best = null, d = 1e9;
+    for (const b of R.boxes) { const f = (b.idx-k.idx+N) % N; if (b.t || f < 2 || f > 26) continue; const q = f + Math.abs(b.lat-k.lat)*2.5; if (q < d) { d = q; best = b.lat; } }
+    if (best !== null) return best;
+  }
+  return R.level.pads.some(p => { const f = (p-k.idx+N) % N; return f > 1 && f < 22; }) ? clamp(k.lane, -2.5, 2.5) : null;
+}
 function aiInput(R, k, dt) {
   if ((k.laneT -= dt) < 0) { k.laneT = 1.5 + R.rnd()*2.5; k.lane = (R.rnd()*2-1) * 5; }
   let lane = k.lane;
+  const goal = target(R, k); if (goal !== null) lane = goal;
   if (R.level.waves) for (const f of [0, 14, 28]) {    // 看到警示就靠乾的那側;每人每四輪會恍神一次
     const w = waveAt(R.level, (k.idx+f) % N, R.t); if (w?.warn && (k.id + w.n) % 4) { lane = -w.side*3.6; break; }
   }
@@ -142,24 +169,32 @@ export function step(R, input, dt) {
   const { track, level } = R, P = track.pts, HALF = track.half, WALL = track.wall;
   R.events.length = 0;
   const before = R.t; R.t += dt;
-  if (before < 0 && R.t >= 0) R.events.push(['go']);
-  if (R.t < 0) return;
+  if (R.t < 0) {
+    for (const k of R.karts) {
+      if (k.player) { if (input.drift && !k.held && k.start === null && R.t > -3) k.start = startGrade(R.t); k.held = input.drift; }
+      else k.start ??= [0, 0, 0, 1, 1, 2][Math.floor(R.rnd()*6)];                     // 電腦車手:一半普通起跑,不會熄火
+    }
+    return;
+  }
+  if (before < 0) { R.events.push(['go']); for (const k of R.karts) launch(R, k); }
   for (const k of R.karts) {
     const auto = !k.player || k.finish !== null;       // 玩家完賽後由 AI 接手滑行
     const c = auto ? aiInput(R, k, dt) : input;
-    for (const f of ['boost', 'spin', 'shield']) k[f] = Math.max(0, k[f]-dt);
+    for (const f of ['boost', 'spin', 'shield', 'stall']) k[f] = Math.max(0, (k[f] ?? 0)-dt);
     k.itemT += dt;
+    k.tow = clamp(k.tow + dt*(towing(R, k) ? k.towRate ?? 1 : -1.5), 0, TOW.need);
+    if (k.tow === TOW.need) { k.tow = 0; k.boost = TOW.boost; R.events.push(['slip', k]); }
     if (c.item && k.item && !k.spin) useItem(R, k);
 
     const off = Math.abs(k.lat) > HALF + .6;
-    let top = k.top * (auto ? .955 * (k.rubber ?? 1) * (1 - .04*fogAt(level, k.idx)) : 1);
+    let top = k.top * (auto ? .94 * (k.rubber ?? 1) * (1 - .04*fogAt(level, k.idx)) : 1);
     if (off && !k.boost) top *= .5;
     if (k.boost) top *= 1.32;
     if (k.spin) k.v -= k.v * 2.4 * dt;
     else if (k.boost) k.v += (top-k.v) * 5 * dt;
     else if (k.v > top) k.v -= Math.min(k.v-top, 26*dt);
     else if (c.brake) k.v = Math.max(-9, k.v - (k.v > 0 ? 42 : 14)*dt);
-    else if (c.gas) k.v = Math.min(top, k.v + k.acc * (1.15 - .85*Math.max(0, k.v)/top) * dt);
+    else if (c.gas) k.v = Math.min(top, k.v + k.acc * (1.15 - .85*Math.max(0, k.v)/top) * (k.stall > 0 ? .25 : 1) * dt);
     else k.v -= clamp(k.v, -12*dt, 12*dt);
 
     // 甩尾:按住+轉向進入,方向鎖定;放開時依集氣給加速
@@ -172,7 +207,7 @@ export function step(R, input, dt) {
     }
     if (!k.spin) {
       let w = k.steer * k.turn * clamp(Math.abs(k.v)/12, 0, 1) * Math.sign(k.v || 1);
-      if (k.drift) { w = k.drift * k.turn * (.8 + .55*k.steer*k.drift); k.charge += dt * (.75 + .5*Math.max(0, k.steer*k.drift)); }
+      if (k.drift) { w = k.drift * k.turn * (.8 + .55*k.steer*k.drift); k.charge += dt * (k.chargeRate ?? 1) * (.75 + .5*Math.max(0, k.steer*k.drift)); }
       k.h = wrap(k.h + w*dt);
     }
     k.x += Math.sin(k.h)*k.v*dt; k.z += Math.cos(k.h)*k.v*dt;
@@ -209,7 +244,7 @@ export function step(R, input, dt) {
     const dx = b.x-a.x, dz = b.z-a.z, d = Math.hypot(dx, dz) || .01;
     if (d < 2 && Math.abs(a.y-b.y) < 3) {
       knock(R, 'bump', a, Math.hypot(Math.sin(a.h)*a.v-Math.sin(b.h)*b.v, Math.cos(a.h)*a.v-Math.cos(b.h)*b.v), b);
-      const p = (2-d)/2/d; a.x -= dx*p; a.z -= dz*p; b.x += dx*p; b.z += dz*p;
+      const p = (2-d)/d, A = a.mass ?? 1, B = b.mass ?? 1, pa = p*B/(A+B), pb = p*A/(A+B); a.x -= dx*pa; a.z -= dz*pa; b.x += dx*pb; b.z += dz*pb;   // 重的那台退得少
       if ((a.shield > 0) !== (b.shield > 0) && a.v+b.v > 30) {
         const victim = a.shield > 0 ? b : a;
         if (victim.spin <= 0) { hit(R, victim); a.shield = b.shield = 0; }

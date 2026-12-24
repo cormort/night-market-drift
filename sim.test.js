@@ -1,6 +1,6 @@
 // node sim.test.js
 import assert from 'node:assert';
-import { createRace, step, threat, buildTrack, fogAt, windZone, gust, windAt, waveAt, waveFront, newCup, scoreCup, cupOrder, N, HALF, WALL, LAPS, wrap, lapOf } from './sim.js';
+import { createRace, step, threat, TOW, RACERS, buildTrack, fogAt, windZone, gust, windAt, waveAt, waveFront, newCup, scoreCup, cupOrder, N, HALF, WALL, LAPS, wrap, lapOf } from './sim.js';
 import { LEVELS, CUP } from './levels.js';
 const dt = 1/60, idle = { gas: 0, brake: 0, steer: 0, drift: false, item: false };
 let seed = 1; const rnd = () => (seed = seed*16807 % 2147483647) / 2147483647;
@@ -52,6 +52,31 @@ for (const [lat, v] of [[HALF+2, 30], [0, 11]]) {
   R = createRace(L0, T0, 0, rnd); R.t = 0; const c = R.karts.at(-1), g = T0.at(60, lat); R.karts = [c];
   Object.assign(c, { x: g.x, z: g.z, h: g.h, idx: 60, lat, v, drift: 1, charge: 2 }); step(R, { ...idle, gas: 1 }, dt);
   assert(!c.boost && !c.drift && !R.events.some(e => e[0] === 'turbo'));
+}
+// 起跑:倒數最後按最好、太早按會熄火、只看第一下、按住不放和沒按都是普通起跑
+{
+  const go = press => { const Q = createRace(L0, T0, 0, rnd), c = Q.karts.at(-1); Q.karts = [c]; let e = ''; while (Q.t < 1) { step(Q, { ...idle, gas: 1, drift: press.some(p => Q.t > p && Q.t < p+.1) }, dt); for (const q of Q.events) if (q[1] === c && /rocket|stall/.test(q[0])) e = q[0]+q[2]; } return [e, c.dist, c.v]; };
+  const none = go([]), good = go([-.8]), best = go([-.3]), bad = go([-1.8]);
+  assert.deepEqual([none[0], good[0], best[0], bad[0], go([-1.8, -.3])[0]], ['', 'rocket1', 'rocket2', 'stall-1', 'stall-1']); assert(best[2] > good[2] && good[2] > none[2] && none[2] > bad[2]);
+  const Q = createRace(L0, T0, 0, rnd); while (Q.t < 0) step(Q, { ...idle, drift: true }, dt); assert.equal(Q.karts.at(-1).start, null);
+}
+// 尾流:跟在正後方才有,蓄滿發一次事件;藍鵲比較快、並排沒有
+{
+  const run = (racer, lat) => { const Q = createRace(L0, T0, racer, rnd), o = Q.karts[0], c = Q.karts.at(-1); Q.karts = [o, c]; Q.t = 1; let t = 0;
+    for (; t < 3; t += dt) { const a = T0.at(66), b = T0.at(60, lat); Object.assign(o, a, { idx: 66, lat: 0, v: 30 }); Object.assign(c, b, { idx: 60, lat, v: 30 }); step(Q, { ...idle, gas: 1 }, dt); if (Q.events.some(e => e[0] === 'slip' && e[1] === c)) return t; } return Infinity; };
+  const cat = run(1, 0), bird = run(2, 0); assert(Math.abs(cat-TOW.need) < .1 && bird < cat*.6 && run(1, 5) === Infinity);
+}
+// 車手特長:黑熊撞車退得少、穿山甲打滑短
+{
+  const Q = createRace(L0, T0, 0, rnd), bear = Q.karts.at(-1), o = Q.karts[0], g = T0.at(60); Q.karts = [o, bear]; Q.t = 1; for (const k of Q.karts) Object.assign(k, g, { idx: 60, lat: 0 }); o.x += g.tz ?? .5; o.x += .5; const x0 = [o.x, bear.x]; step(Q, idle, dt);
+  assert(Math.abs(o.x-x0[0]) > Math.abs(bear.x-x0[1])*1.5);
+  const spin = r => { const Q = createRace(L0, T0, r, rnd), c = Q.karts.at(-1); Q.karts = [c]; Q.t = 1; Q.puddles.push({ x: c.x, z: c.z, y: 0, life: 9 }); step(Q, idle, dt); return c.spin; }; assert(spin(3) < spin(0)*.7);
+  assert(RACERS.every(r => r.skill));
+}
+// 電腦車手手上沒道具時會對準道具箱
+{
+  const Q = createRace(L0, T0, 0, rnd), c = Q.karts[0], i = L0.boxes[0]-24; Q.karts = [c]; Q.t = 1; Object.assign(c, T0.at(i, -3.6), { idx: i, lat: -3.6, v: 28, lane: 5, laneT: 9 });
+  for (let n = 0; n < 60*3 && !c.item; n++) step(Q, idle, dt); assert(c.item, '電腦車手沒撿到道具');
 }
 // 撞護欄、撞車會發事件,貼著磨不會每格都響;珍珠彈只警告被追的那台
 {

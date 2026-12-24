@@ -38,6 +38,7 @@ export function makeSfx(ac, out = ac.destination) {
     block() { clang(880, .17, .8); tone(170, { to: 80, t: .15, vol: .26 }); },
     wall() { air(420, { to: 130, t: .22, vol: .5, q: .8, a: .002 }); tone(120, { to: 48, t: .2, vol: .4 }); air(3200, { to: 1500, t: .2, vol: .1, q: 3 }); },
     bump() { tone(190, { to: 85, t: .13, vol: .4, type: 'triangle' }); air(800, { to: 300, t: .1, vol: .3, a: .002 }); wood(62, .01, .12); },
+    stall() { for (const [at, f] of [[0, 120], [.13, 95], [.27, 70]]) { tone(f, { to: f*.6, at, t: .1, vol: .34, type: 'sawtooth' }); air(500, { to: 200, at, t: .1, vol: .25 }); } },
     warn() { tone(1175, { t: .09, vol: .14, type: 'triangle' }); tone(1568, { at: .07, t: .1, vol: .14, type: 'triangle' }); },
     wet() { air(500, { to: 1700, t: .7, vol: .36, q: .6, a: .05 }); for (let i = 0; i < 5; i++) { const f = 350+Math.random()*500; tone(f, { to: f*1.9, at: .15+i*.08, t: .08, vol: .13 }); } },
     lap() { [72, 76, 79].forEach((m, i) => wood(m, i*.09, .28)); bell(84, .27, .14, .6); },
