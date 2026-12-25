@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rig, pose } from './rig.js';
 import { GLTFLoader } from './vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { createRace, buildTrack, threat, spinTime, TOW, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS } from './sim.js';
+import { createRace, buildTrack, threat, spinTime, TOW, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS, LESSONS, tiltSteer } from './sim.js';
 import { makeSfx } from './sfx.js';
 import { LEVELS, CUP, MENU_MUSIC, PODIUM_MUSIC } from './levels.js';
 
@@ -36,7 +36,7 @@ gltf.scene.traverse(o => { if (o.isMesh) o.castShadow = true; });
 if (M.tealamp) M.tealamp.traverse(o => { if (o.material?.name === 'tealamp') o.material.fog = false; });   // 燈光穿透濃霧
 
 // 道具圖示與車手照片:開場時用模型各拍一張,比賽畫面與選單共用
-const SHOT = {}, CARD = { bear: '#b5533c', cat: '#4a9c93', magpie: '#3f6fc4', pangolin: '#c98a2b', island: '#d2558c', tea: '#4f9a5c', salt: '#4fa3d1', port: '#3a55b8', cup: '#d99a26' };
+const SHOT = {}, CARD = { bear: '#b5533c', cat: '#4a9c93', magpie: '#3f6fc4', pangolin: '#c98a2b', island: '#d2558c', tea: '#4f9a5c', salt: '#4fa3d1', port: '#3a55b8', practice: '#3aa899', cup: '#d99a26' };
 {
   const s = new THREE.Scene(), c = new THREE.PerspectiveCamera(30, 1, .1, 50), k = new THREE.DirectionalLight(0xffffff, 2.2); s.background = new THREE.Color(0x3a2a6e); k.position.set(2, 4, 3); s.add(k, new THREE.HemisphereLight(0xffffff, 0x8a6bb0, 1.5));
   renderer.setSize(160, 160, false);
@@ -56,7 +56,7 @@ const std = o => new THREE.MeshStandardMaterial({ roughness: .85, ...o });
 
 // ========== 建一關的場景(建好後快取,換關只切換顯示) ==========
 function buildWorld(level) {
-const L = level.look, isl = level.id === 'island', tea = level.id === 'tea', salt = level.id === 'salt', port = level.id === 'port';
+const L = level.look, isl = level.id === 'island' || !!level.practice, tea = level.id === 'tea', salt = level.id === 'salt', port = level.id === 'port';
 const track = buildTrack(level.ctrl, level.half), { at, half: HALF, wall: WALL } = track;
 const world = new THREE.Group(), anim = [];
 // 固定種子,場景每次相同
@@ -504,7 +504,7 @@ addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', ()
 const on = (...c) => c.some(k => keys.has(k)) ? 1 : 0;
 
 // 觸控:自動油門;左半邊以按下處為中心左右滑,右側按鈕共用鍵盤的 keys
-let touch = false, touchSteer = 0;
+let touch = false, touchSteer = 0, tiltVal = 0, tiltAsk, tilt = false; try { tilt = localStorage.nmdTilt === '1'; } catch {}
 function touchOn() { if (touch) return; touch = true; document.body.classList.add('touch'); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); }
 if (matchMedia('(pointer: coarse)').matches) touchOn();
 addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touchOn(); }, true);
@@ -522,6 +522,23 @@ function hold(el, down, move, up) {
     e => steerTo(e.clientX-x0), () => { steerTo(0); knob.style.left = knob.style.top = ''; });
   for (const [id, code] of [['bDrift', 'Space'], ['bBrake', 'ArrowDown']]) hold($(id), () => keys.add(code), null, () => keys.delete(code));
   hold($('bItem'), () => { itemPressed = true; }); $('bMute').onclick = toggleMute; $('bPause').onclick = () => pause(true);
+
+  // 傾斜轉向:選單和暫停畫面都能切換。iOS 每次重新載入都要在點擊當下再要一次權限,所以開賽時也會呼叫 tiltAsk
+  const btns = [$('mTilt'), $('pTilt')], label = t => { for (const b of btns) b.textContent = t; };
+  const show = () => { document.body.classList.toggle('tilt', tilt); label(tilt ? '轉向：傾斜手機' : '轉向：手指滑動'); $('how').textContent = tilt ? '手機像方向盤一樣左右傾斜' : '左半邊左右滑動轉向'; if (!tilt) { tiltVal = 0; steerTo(0); } };
+  const setTilt = v => { tilt = v; try { localStorage.nmdTilt = v ? '1' : '0'; } catch {} show(); };
+  const lean = e => { if (!tilt || e.beta === null || e.gamma === null) return; tiltSeen = true; tiltVal = tiltSteer(e.beta, e.gamma, screen.orientation?.angle ?? window.orientation ?? 0); dot.style.translate = `${-tiltVal*REACH}px`; };
+  let tiltSeen = false, asked = false;
+  tiltAsk = async () => {
+    if (!tilt || asked) return; asked = true;
+    let ok = 'DeviceOrientationEvent' in window;
+    if (ok && DeviceOrientationEvent.requestPermission) ok = await DeviceOrientationEvent.requestPermission().catch(() => '') === 'granted';
+    if (ok) { addEventListener('deviceorientation', lean); await new Promise(r => setTimeout(r, 1500)); ok = tiltSeen; }
+    if (ok || !tilt) return;
+    asked = false; removeEventListener('deviceorientation', lean); setTilt(false); label('讀不到傾斜，改用滑動'); if (playing) say('改用滑動轉向', 1.5);
+  };
+  for (const b of btns) b.onclick = () => { setTilt(!tilt); tiltAsk(); };
+  show();
 }
 
 // ---------- 比賽物件 ----------
@@ -778,7 +795,7 @@ let shownLap = 1, count = 0;
 
 const jolt = a => { if (!CALM) shake = Math.max(shake, a); };                            // 鏡頭震動,系統設為減少動態時不做
 function tick() {
-  const input = { gas: touch || on('ArrowUp','KeyW'), brake: on('ArrowDown','KeyS'), steer: on('ArrowLeft','KeyA') - on('ArrowRight','KeyD') || touchSteer, drift: !!on('Space'), item: itemPressed };
+  const input = { gas: touch || on('ArrowUp','KeyW'), brake: on('ArrowDown','KeyS'), steer: on('ArrowLeft','KeyA') - on('ArrowRight','KeyD') || touchSteer || (touch ? tiltVal : 0), drift: !!on('Space'), item: itemPressed };
   itemPressed = false; const ready = me.start;
   const c = Math.ceil(-R.t); if (R.t < 0 && c !== count && c <= 3 && c > 0) { count = c; say(c); sound('count'); }
   step(R, input, DT);
@@ -794,6 +811,7 @@ function tick() {
     if (k !== me) { if (e === 'use' || e === 'hit' || e === 'block') sound(e === 'use' ? it : e, 0, .4*near(k)); continue; }
     if (e === 'rocket') { sound('turbo', it === 2); say(it === 2 ? '完美起跑！' : '起跑加速！', 1.2); jolt(.25); }
     if (e === 'stall') say('熄火了！', 1.2);
+    if (e === 'lesson') { sound('lap'); say(it === LESSONS.length ? '練習完成！' : '學會了！', 1.2); }
     if (e === 'slip') { sound('turbo'); say('尾流加速！', .7); jolt(.25); }
     if (e === 'box') sound('box');
     if (e === 'use') sound(it);
@@ -804,7 +822,7 @@ function tick() {
     if (e === 'block') { sound('block'); say('擋住！', .8); }
     if (e === 'finish') { sound('finish'); say('完賽！', 2); clearTimeout(endTimer); endTimer = setTimeout(results, 2200); }
   }
-  const l = lapOf(me); if (l > shownLap) { shownLap = l; if (l === LAPS && musicSrc) musicSrc.playbackRate.setTargetAtTime(1.08, ac.currentTime, .25); say(l === LAPS ? '最後一圈！' : `第 ${l} 圈`, 1.4); sound(l === LAPS ? 'last' : 'lap'); }
+  const l = lapOf(me); if (l > shownLap && !W.level.practice) { shownLap = l; if (l === LAPS && musicSrc) musicSrc.playbackRate.setTargetAtTime(1.08, ac.currentTime, .25); say(l === LAPS ? '最後一圈！' : `第 ${l} 圈`, 1.4); sound(l === LAPS ? 'last' : 'lap'); }
   for (const k of R.karts) {
     if (k.drift) FX[k.racer].tier = driftTier(k.charge);
     if (k.boost) spark(k, Math.random() < .5 ? .45 : -.45, FX[k.racer].ember, 2.5, .55, .55);
@@ -869,11 +887,22 @@ function draw(dt, now) {
 }
 
 const elLapN = $('lapN'), elTime = $('time'), elRankN = $('rankN'), elRankOf = $('rankOf'), elSpdN = $('spdN'), elItem = $('item'), elWind = $('wind'), elWarn = $('warn'), elPause = $('pause');
+// 練習場的提示:鍵盤 / 觸控兩種說法
+const TIPS = {
+  steer: ['按 ← → 左右各轉幾下，試試手感', '左右各轉幾下，試試手感'],
+  drift: ['轉彎時按住空白鍵甩尾，火花變色後放開', '轉彎時按住「甩尾」，火花變色後放開'],
+  box: ['開過去撞竹籠燈，拿一個道具', '開過去撞竹籠燈，拿一個道具'],
+  item: ['按 E 使用道具', '按「道具」使用道具'],
+  pad: ['壓過路中央的發光箭頭加速', '壓過路中央的發光箭頭加速'],
+  end: ['全部學會了！可以繼續跑，或按 Esc 回選單', '全部學會了！可以繼續跑，或按 ⏸ 回選單'],
+};
+const elTip = $('tip'); let lastTip = '';
 const elHud = $('hud'), elMenu = $('menu'), elEnd = $('end'), mapCtx = $('map').getContext('2d'); mapCtx.scale(2, 2);
 let lastLap = -1, lastRank = -1, lastSpd = -1, lastItem, lastTime = '', lastWind = '', lastWarn = '';
 function hud() {
-  const l = lapOf(me), spd = Math.round(Math.abs(me.v)*3.2), tm = fmt(Math.max(0, me.finish ?? R.t));
-  if (l !== lastLap) { lastLap = l; elLapN.textContent = `第 ${l} / ${LAPS} 圈`; $('pips').replaceChildren(...Array.from({ length: LAPS }, (_, i) => html('i', i < l ? 'on' : ''))); }
+  const solo = W.level.practice, all = solo ? LESSONS.length : LAPS, l = solo ? Math.min(R.lesson+1, all) : lapOf(me), lit = solo ? R.lesson : l, spd = Math.round(Math.abs(me.v)*3.2), tm = fmt(Math.max(0, me.finish ?? R.t));
+  if (lit !== lastLap) { lastLap = lit; elLapN.textContent = solo ? `練習 ${l} / ${all}` : `第 ${l} / ${all} 圈`; $('pips').replaceChildren(...Array.from({ length: all }, (_, i) => html('i', i < lit ? 'on' : ''))); elRankN.parentNode.hidden = !!solo; }
+  const tip = solo ? TIPS[LESSONS[R.lesson]?.id ?? 'end'][+touch] : ''; if (tip !== lastTip) { lastTip = tip; elTip.textContent = tip; elTip.hidden = !tip; }
   if (tm !== lastTime) { lastTime = tm; elTime.textContent = tm; }
   if (me.rank !== lastRank) { lastRank = me.rank; elRankN.replaceChildren(html('i', '', me.rank)); elRankN.style.setProperty('--m', MEDAL[me.rank-1]); elRankOf.textContent = ` / ${R.karts.length}`; }
   if (spd !== lastSpd) { lastSpd = spd; elSpdN.textContent = spd; elSpdN.parentNode.style.setProperty('--v', Math.min(1, spd/150)); }   // 加速時極速約 150
@@ -934,7 +963,7 @@ function results() {
   } else showResults(me.rank === 1 ? '冠軍！' : `第 ${me.rank} 名`, W.level.name+mark, [...R.karts].sort((a, b) => a.rank-b.rank).map(k => [k.racer, k.finish ? fmt(k.finish) : '尚未完賽']));
   saveBest(); $('again').focus();
 }
-function start() { pause(false); elMsg.textContent = ''; if (cupMode && !cup) { cup = { i: 0, table: newCup() }; setLevel(cupLevel(0)); } audioOn(); newRace(); shownLap = 1; count = 0; acc = 0; lastLap = lastRank = lastSpd = -1; lastItem = undefined; lastTime = lastWind = lastWarn = ''; elWarn.hidden = true; shake = 0; danger = Infinity; keys.clear(); playing = true; playMusic(W.level.music); elMenu.hidden = elEnd.hidden = true; elHud.hidden = false; document.activeElement?.blur(); }
+function start() { tiltAsk(); pause(false); elMsg.textContent = ''; if (cupMode && !cup) { cup = { i: 0, table: newCup() }; setLevel(cupLevel(0)); } audioOn(); newRace(); shownLap = 1; count = 0; acc = 0; lastLap = lastRank = lastSpd = -1; lastItem = undefined; lastTime = lastWind = lastWarn = ''; elWarn.hidden = true; shake = 0; danger = Infinity; keys.clear(); playing = true; playMusic(W.level.music); elMenu.hidden = elEnd.hidden = true; elHud.hidden = false; document.activeElement?.blur(); }
 
 const html = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
 const card = (id, art, name, ...rest) => { const b = document.createElement('button'), n = html('b', '', name); b.id = 'c_'+id; b.style.setProperty('--c', CARD[id]); b.append(art, n, ...rest); return b; };
@@ -953,7 +982,7 @@ LEVELS.forEach((l, i) => {                             // 路線圖,方向與比
   const P = buildTrack(l.ctrl, l.half).pts.filter((_, j) => j % 8 === 0), xs = P.map(p => -p.x), zs = P.map(p => -p.z), x0 = Math.min(...xs), z0 = Math.min(...zs), w = Math.max(...xs)-x0, h = Math.max(...zs)-z0, k = Math.min(48/w, 44/h);
   const q = xs.map((x, j) => [27+(x-x0-w/2)*k, 25+(zs[j]-z0-h/2)*k].map(v => v.toFixed(1))), d = `d="M${q.join('L')}Z"`;
   const b = card(l.id, drawing(`<path ${d} stroke="#120b30" stroke-width="7"/><path ${d} stroke="#fff6e8" stroke-width="3.4"/><circle cx="${q[0][0]}" cy="${q[0][1]}" r="4" fill="#ff4a2e" stroke="#fff6e8" stroke-width="1.5"/>`), l.name, html('small', '', l.tag));
-  b.onclick = () => { [...$('levels').children].forEach((x, j) => x.setAttribute('aria-pressed', j === i)); cupMode = false; $('start').textContent = '開賽'; setLevel(i); newRace(); };
+  b.onclick = () => { [...$('levels').children].forEach((x, j) => x.setAttribute('aria-pressed', j === i)); cupMode = false; $('start').textContent = l.practice ? '開始練習' : '開賽'; setLevel(i); newRace(); };
   $('levels').append(b);
 });
 {

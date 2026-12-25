@@ -1,4 +1,6 @@
 // 每關一份設定。ctrl: [x, z, 高度];pads / boxes / fog / wind / waves 都是賽道索引(0–599);half 為半路寬(預設 8)
+// 選單和練習場循環播放
+export const MENU_MUSIC = { file: 'music-menu.mp3', a: 49.61146, len: 76.8 };
 export const LEVELS = [
   {
     id: 'island', name: '燈籠海島', tag: '黃昏・均衡',
@@ -46,9 +48,19 @@ export const LEVELS = [
       hemi: [0x8fb0ff, 0x3a3350, 1.7], sun: [0xa9c4ff, 1.3], sunPos: [-35, 60, -25],
       grass: [0x4b5468, 0x363d50], verge: 0x5a6378, road: ['#232a3a', '#2b3346', '#1c2231'], curb: ['#ffcf33', '#20242f'], rail: ['#39435a', '#ffcf33'], sign: '#12245a' },
   },
+  {
+    // practice:只有玩家一台、不計圈,照 sim.js 的 LESSONS 一步步教;場景沿用海島的攤位與棕櫚
+    id: 'practice', name: '海邊練習場', tag: '練習・一步步教', half: 10, practice: true,
+    ctrl: [[0,-95,0],[60,-95,0],[112,-72,0],[128,-15,1],[105,45,2],[52,55,2],[0,38,2],[-50,62,2],[-98,70,1],[-128,30,0],[-122,-35,0],[-90,-82,0],[-45,-95,0]],
+    pads: [30, 180, 330, 480], boxes: [90, 210, 300, 400, 540], fog: [],
+    air: { wind: .1, sea: .5 },
+    music: MENU_MUSIC,
+    look: { sky: ['#2f6fc0', '#7fb4e6', '#ffd0b4', '#ffe9c0'], stars: 0, fog: 0xf3cdb4, near: 120, far: 480,
+      hemi: [0xe4f0ff, 0x7a9460, 2.2], sun: [0xffe6bd, 2.8], sunPos: [-40, 55, 30],
+      grass: [0x63b268, 0x3f8f5c], verge: 0xd9b47a, road: ['#5d6478', '#697086', '#535a6d'], curb: ['#ff8a3c', '#ffffff'], rail: ['#35b8a8', '#ffffff'], sign: '#1f8a7d' },
+  },
 ];
 // 盃賽順序:難度遞增
 export const CUP = ['island', 'salt', 'tea', 'port'];
-// 選單循環播放;頒獎短曲只播 a 起的 len 秒,不循環
-export const MENU_MUSIC = { file: 'music-menu.mp3', a: 49.61146, len: 76.8 };
+// 頒獎短曲只播 a 起的 len 秒,不循環
 export const PODIUM_MUSIC = { file: 'music-podium.mp3', a: 0.02506, len: 13.1, once: true };

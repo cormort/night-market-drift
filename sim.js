@@ -84,7 +84,7 @@ export const ITEMS = ['chili', 'pearl', 'puddle', 'lid'];
 export function createRace(level, track, playerRacer = 0, rnd = Math.random) {
   const { at } = track;
   const order = [...RACERS.keys()].filter(i => i !== playerRacer);
-  const lineup = [...order, playerRacer];              // 玩家從最後一格出發
+  const lineup = level.practice ? [playerRacer] : [...order, playerRacer];              // 玩家從最後一格出發;練習場只有自己
   const karts = lineup.map((r, i) => {
     const back = -4 - i*3, lat = i % 2 ? -3 : 3, g = at(back, lat);
     return { ...RACERS[r], id: i, racer: r, player: i === lineup.length-1, x: g.x, z: g.z, y: g.y, h: g.h, v: 0,
@@ -92,10 +92,32 @@ export function createRace(level, track, playerRacer = 0, rnd = Math.random) {
       lane: 0, laneT: 0, steer: 0, finish: null, rank: i+1, tow: 0, start: null, held: false };
   });
   const boxes = level.boxes.flatMap(i => [-5.4,-1.8,1.8,5.4].map(l => ({ ...at(i, l), idx: i, lat: l, t: 0 })));
-  return { level, track, t: -3.5, karts, boxes, shots: [], puddles: [], events: [], rnd };
+  return { level, track, t: -3.5, karts, boxes, shots: [], puddles: [], events: [], rnd, lesson: 0, turned: [0, 0] };
 }
 export const lapOf = k => clamp(Math.floor(k.dist / N) + 1, 1, LAPS);
 export const driftTier = c => c > 1.9 ? 2 : c > .8 ? 1 : 0;
+
+// 練習場的步驟,依序完成;done(R, 玩家, 這一步有沒有發生某事件)。提示文字在 game.js 的 TIPS
+export const LESSONS = [
+  { id: 'steer', done: R => R.turned.every(t => t > .5) },                             // 左右各轉滿半秒
+  { id: 'drift', done: (R, k, did) => did('turbo') },
+  { id: 'box', done: (R, k) => !!k.item },
+  { id: 'item', done: (R, k, did) => did('use') },
+  { id: 'pad', done: (R, k, did) => did('pad') },
+];
+function learn(R, dt) {
+  const k = R.karts[0], now = LESSONS[R.lesson]; if (!now) return;
+  if (Math.abs(k.steer) > .3 && k.v > 8) R.turned[k.steer > 0 ? 0 : 1] += dt;
+  if (now.done(R, k, e => R.events.some(q => q[0] === e))) R.events.push(['lesson', k, ++R.lesson]);
+}
+// 傾斜轉向:beta / gamma 是 deviceorientation 的角度,angle 是畫面旋轉角。用重力算畫面右緣比左緣低多少,
+// 所以平放側傾、直立當方向盤轉都行。回傳 -1…1,正 = 往左(和 input.steer 相同)
+export const TILT = { dead: 2.5, full: 22 };           // 度;full 越小越靈敏
+export function tiltSteer(beta, gamma, angle) {
+  const d = Math.PI/180, b = beta*d, g = gamma*d, a = angle*d;
+  const lean = Math.asin(clamp(-Math.cos(b)*Math.sin(g)*Math.cos(a) - Math.sin(b)*Math.sin(a), -1, 1))/d;
+  return Math.sign(lean) * clamp((Math.abs(lean)-TILT.dead)/(TILT.full-TILT.dead), 0, 1);
+}
 
 // 起跑:倒數時按一下甩尾鍵。最後 START.best 秒內最好,數到 1 之後都算成功,更早按會熄火;只看第一下
 export const START = { good: 1, best: .45 };
@@ -238,7 +260,7 @@ export function step(R, input, dt) {
       b.t = 4; R.events.push(['box', k]);
       if (!k.item) { k.item = pickItem(R, k); k.itemT = 0; }
     }
-    if (k.finish === null && k.dist >= N*LAPS) { k.finish = R.t; R.events.push(['finish', k]); }
+    if (k.finish === null && !level.practice && k.dist >= N*LAPS) { k.finish = R.t; R.events.push(['finish', k]); }
   }
   // 車與車互推
   for (const a of R.karts) for (const b of R.karts) if (a.id < b.id) {
@@ -275,6 +297,7 @@ export function step(R, input, dt) {
   }
   R.shots = R.shots.filter(s => s.life > 0); R.puddles = R.puddles.filter(s => s.life > 0);
   [...R.karts].sort((a, b) => (a.finish ?? 1e9) - (b.finish ?? 1e9) || b.dist-a.dist).forEach((k, i) => k.rank = i+1);
+  if (level.practice) learn(R, dt);
 }
 
 // 追著 k 來的珍珠彈有多近(公尺);和 step 裡的追蹤規則一致:只算前方最近的那台

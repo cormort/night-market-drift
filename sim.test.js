@@ -1,6 +1,6 @@
 // node sim.test.js
 import assert from 'node:assert';
-import { createRace, step, threat, TOW, RACERS, buildTrack, fogAt, windZone, gust, windAt, waveAt, waveFront, newCup, scoreCup, cupOrder, N, HALF, WALL, LAPS, wrap, lapOf } from './sim.js';
+import { createRace, step, threat, TOW, RACERS, buildTrack, fogAt, windZone, gust, windAt, waveAt, waveFront, newCup, scoreCup, cupOrder, N, HALF, WALL, LAPS, wrap, lapOf, LESSONS, tiltSteer } from './sim.js';
 import { LEVELS, CUP } from './levels.js';
 const dt = 1/60, idle = { gas: 0, brake: 0, steer: 0, drift: false, item: false };
 let seed = 1; const rnd = () => (seed = seed*16807 % 2147483647) / 2147483647;
@@ -16,6 +16,7 @@ for (let i = 0; i < N; i++) {
   for (let j = i+60; j < N && i+N-j > 60; j++)
     assert(Math.hypot(at(i).x-at(j).x, at(i).z-at(j).z) > WALL*2+2, `${level.id} 路段太近 ${i}/${j}`);
 }
+if (level.practice) continue;                          // 沒有對手,另外測
 // 倒數期間不能動;AI 會跑完全程,且不會一直出界
 let R = createRace(level, track, 1, rnd), off = 0, n = 0;
 for (let i = 0; i < 60*3; i++) step(R, { ...idle, gas: 1 }, dt);
@@ -144,9 +145,28 @@ assert(a.shield > 4, '撞到打滑中的車不應消耗護盾');
   }
 }
 
+// 練習場:只有自己、照步驟開就能全部學會、跑再多圈也不會完賽
+{
+  const L = LEVELS.find(l => l.practice), T = buildTrack(L.ctrl, L.half), Q = createRace(L, T, 0, rnd), c = Q.karts[0], got = []; assert(Q.karts.length === 1 && c.player);
+  for (const p of L.pads) for (const b of L.boxes) assert(Math.abs(p-b) > 15);
+  while (Q.t < 150) {
+    const id = LESSONS[Q.lesson]?.id, lat = id === 'box' ? 1.8 : id === 'steer' ? 6*Math.sin(Q.t*2) : 0, g = T.at(c.idx+10, lat), steer = Math.max(-1, Math.min(1, wrap(Math.atan2(g.x-c.x, g.z-c.z)-c.h)*3));
+    step(Q, { gas: 1, brake: 0, steer, drift: id === 'drift' && (c.drift ? c.charge < 1 : Math.abs(steer) > .3), item: id === 'item' }, dt);
+    for (const e of Q.events) { if (e[0] === 'lesson') got.push(Q.t.toFixed(0)); assert(e[0] !== 'finish'); }
+  }
+  console.log('練習場', T.len.toFixed(0)+'m 各步驟完成於', got.join(), '秒'); assert.equal(got.length, LESSONS.length); assert(c.dist > N*LAPS && c.finish === null);
+}
+// 傾斜轉向:三種拿法(直拿、兩種橫拿),平放或立起來,右邊壓低都是右轉(負);水平不轉
+{
+  const near = (a, b) => assert(Math.abs(a-b) < 1e-6, `${a} ≠ ${b}`);
+  for (const [b, g, a] of [[0, 0, 0], [60, 0, 0], [0, -40, 90], [0, 40, 270], [0, -89, 90], [1, 1, 0]]) near(tiltSteer(b, g, a), 0);
+  near(tiltSteer(0, 22, 0), -1); near(tiltSteer(0, -22, 0), 1); near(tiltSteer(22, -0, 90), -1); near(tiltSteer(-22, 0, 90), 1); near(tiltSteer(-22, 0, 270), -1); near(tiltSteer(22, 0, -90), 1);
+  near(tiltSteer(22, -60, 90), -1); near(tiltSteer(12.25, 0, 90), -.5); assert(tiltSteer(80, 0, 90) === -1);
+}
+
 // 盃賽:四關各一次、積分 10/7/5/3、同分比冠軍數、再同比最後一站
 {
-  assert.deepEqual([...CUP].sort(), LEVELS.map(l => l.id).sort());
+  assert.deepEqual([...CUP].sort(), LEVELS.filter(l => !l.practice).map(l => l.id).sort());
   const cup = races => { const t = newCup(); for (const r of races) scoreCup(t, r.map((rank, racer) => ({ racer, rank }))); return t; };
   const a = cup([[1,2,3,4],[1,2,3,4],[2,1,3,4],[1,2,4,3]]);
   assert.deepEqual(a.map(r => r.pts), [37, 31, 18, 14]); assert.deepEqual(cupOrder(a).map(r => r.racer), [0, 1, 2, 3]);
