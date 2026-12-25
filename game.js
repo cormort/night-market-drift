@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rig, pose } from './rig.js';
 import { GLTFLoader } from './vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { createRace, buildTrack, threat, spinTime, TOW, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS, LESSONS, tiltSteer } from './sim.js';
+import { createRace, buildTrack, threat, spinTime, TOW, fogAt, windZone, windAt, gust, waveAt, waveFront, step, lapOf, driftTier, newCup, scoreCup, cupOrder, POINTS, wrap, N, LAPS, RACERS, LESSONS, tiltSteer, wrongWay } from './sim.js';
 import { makeSfx } from './sfx.js';
 import { LEVELS, CUP, MENU_MUSIC, PODIUM_MUSIC } from './levels.js';
 
@@ -542,7 +542,7 @@ function hold(el, down, move, up) {
 }
 
 // ---------- 比賽物件 ----------
-let R, me, playing = false, paused = false, shake = 0, danger = Infinity, warnT = 0, chosen = 0, dyn, views, boxViews, shotViews, acc = 0, camH = 0, msgT = 0, endTimer = 0;
+let R, me, playing = false, paused = false, shake = 0, danger = Infinity, warnT = 0, wrongT = 0, chosen = 0, dyn, views, boxViews, shotViews, acc = 0, camH = 0, msgT = 0, endTimer = 0;
 const sparkGeo = new THREE.SphereGeometry(.09, 6, 4), sparks = [], sparkPool = [];
 const boxMat = new THREE.MeshStandardMaterial({ color: 0xffd98a, emissive: 0xffa030, emissiveIntensity: 1.1, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false });
 M.itembox.traverse(o => { if (o.material?.name === 'item_glass') { o.material = boxMat; o.castShadow = false; } });
@@ -802,6 +802,8 @@ function tick() {
   if (me.start !== ready && R.t < 0) sound(me.start > 0 ? 'charge' : 'stall', me.start);          // 倒數時按了甩尾:馬上聽得出成功還是熄火
   danger = me.finish === null && !me.shield ? threat(R, me) : Infinity;          // 越近響得越急
   if ((warnT -= DT) <= 0 && danger < 30) { sound('warn'); warnT = .12+danger*.012; }
+  wrongT = R.t > 0 && me.finish === null && wrongWay(R, me) ? wrongT+DT : 0;      // 反方向滿 0.7 秒才提醒,甩過頭馬上拉回來不算
+  if (wrongT > .7 && (wrongT-.7) % 1.2 < DT) sound('warn');
   for (const [e, k, it, other] of R.events) {
     if (e === 'wall' || e === 'bump') { if (k === me || other === me) { const f = Math.min(1, it/16); sound(e, 0, .35+.65*f); jolt(.15+.4*f); } continue; }
     if (e === 'go') { say('衝！'); sound('go'); }
@@ -902,13 +904,13 @@ let lastLap = -1, lastRank = -1, lastSpd = -1, lastItem, lastTime = '', lastWind
 function hud() {
   const solo = W.level.practice, all = solo ? LESSONS.length : LAPS, l = solo ? Math.min(R.lesson+1, all) : lapOf(me), lit = solo ? R.lesson : l, spd = Math.round(Math.abs(me.v)*3.2), tm = fmt(Math.max(0, me.finish ?? R.t));
   if (lit !== lastLap) { lastLap = lit; elLapN.textContent = solo ? `練習 ${l} / ${all}` : `第 ${l} / ${all} 圈`; $('pips').replaceChildren(...Array.from({ length: all }, (_, i) => html('i', i < lit ? 'on' : ''))); elRankN.parentNode.hidden = !!solo; }
-  const tip = solo ? TIPS[LESSONS[R.lesson]?.id ?? 'end'][+touch] : ''; if (tip !== lastTip) { lastTip = tip; elTip.textContent = tip; elTip.hidden = !tip; }
+  const wrong = wrongT > .7, tip = solo && !wrong ? TIPS[LESSONS[R.lesson]?.id ?? 'end'][+touch] : ''; if (tip !== lastTip) { lastTip = tip; elTip.textContent = tip; elTip.hidden = !tip; }
   if (tm !== lastTime) { lastTime = tm; elTime.textContent = tm; }
   if (me.rank !== lastRank) { lastRank = me.rank; elRankN.replaceChildren(html('i', '', me.rank)); elRankN.style.setProperty('--m', MEDAL[me.rank-1]); elRankOf.textContent = ` / ${R.karts.length}`; }
   if (spd !== lastSpd) { lastSpd = spd; elSpdN.textContent = spd; elSpdN.parentNode.style.setProperty('--v', Math.min(1, spd/150)); }   // 加速時極速約 150
   if (me.item !== lastItem) { lastItem = me.item; elItem.replaceChildren(...(me.item ? [icon(me.item), html('b', '', ITEM_LABEL[me.item]), html('kbd', '', 'E')] : [])); elHud.classList.toggle('has', !!me.item); elItem.setAttribute('aria-label', ITEM_LABEL[me.item] ?? ''); }
   elHud.classList.toggle('boost', me.boost > 0);
-  const wn = danger < 30 ? me.item === 'lid' ? '⚠ 珍珠彈！快開鍋蓋' : '⚠ 珍珠彈來襲' : ''; if (wn !== lastWarn) { lastWarn = wn; elWarn.textContent = wn; elWarn.hidden = !wn; }
+  const wn = wrong ? '↩ 方向相反！請掉頭' : danger < 30 ? me.item === 'lid' ? '⚠ 珍珠彈！快開鍋蓋' : '⚠ 珍珠彈來襲' : ''; if (wn !== lastWarn) { lastWarn = wn; elWarn.textContent = wn; elWarn.hidden = !wn; }
   const wz = windZone(W.level, me.idx) || windZone(W.level, (me.idx+12) % N);     // 進風區前就先提示方向
   let wv = null; if (W.level.waves) for (const f of [0, 14, 28]) if ((wv = waveAt(W.level, (me.idx+f) % N, R.t))?.warn) break; else wv = null;
   elWind.hidden = !wz && !wv; elWind.classList.toggle('wave', !!wv);
@@ -963,7 +965,7 @@ function results() {
   } else showResults(me.rank === 1 ? '冠軍！' : `第 ${me.rank} 名`, W.level.name+mark, [...R.karts].sort((a, b) => a.rank-b.rank).map(k => [k.racer, k.finish ? fmt(k.finish) : '尚未完賽']));
   saveBest(); $('again').focus();
 }
-function start() { tiltAsk(); pause(false); elMsg.textContent = ''; if (cupMode && !cup) { cup = { i: 0, table: newCup() }; setLevel(cupLevel(0)); } audioOn(); newRace(); shownLap = 1; count = 0; acc = 0; lastLap = lastRank = lastSpd = -1; lastItem = undefined; lastTime = lastWind = lastWarn = ''; elWarn.hidden = true; shake = 0; danger = Infinity; keys.clear(); playing = true; playMusic(W.level.music); elMenu.hidden = elEnd.hidden = true; elHud.hidden = false; document.activeElement?.blur(); }
+function start() { tiltAsk(); pause(false); elMsg.textContent = ''; if (cupMode && !cup) { cup = { i: 0, table: newCup() }; setLevel(cupLevel(0)); } audioOn(); newRace(); shownLap = 1; count = 0; acc = 0; lastLap = lastRank = lastSpd = -1; lastItem = undefined; lastTime = lastWind = lastWarn = ''; elWarn.hidden = true; shake = wrongT = 0; danger = Infinity; keys.clear(); playing = true; playMusic(W.level.music); elMenu.hidden = elEnd.hidden = true; elHud.hidden = false; document.activeElement?.blur(); }
 
 const html = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
 const card = (id, art, name, ...rest) => { const b = document.createElement('button'), n = html('b', '', name); b.id = 'c_'+id; b.style.setProperty('--c', CARD[id]); b.append(art, n, ...rest); return b; };

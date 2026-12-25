@@ -300,6 +300,9 @@ export function step(R, input, dt) {
   if (level.practice) learn(R, dt);
 }
 
+// 車頭朝著賽道反方向(只看車頭,正著倒車不算)
+export const wrongWay = (R, k) => Math.cos(k.h - R.track.pts[k.idx].h) < -.3;
+
 // 追著 k 來的珍珠彈有多近(公尺);和 step 裡的追蹤規則一致:只算前方最近的那台
 export function threat(R, k) {
   let near = Infinity;

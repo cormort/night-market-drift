@@ -1,6 +1,6 @@
 // node sim.test.js
 import assert from 'node:assert';
-import { createRace, step, threat, TOW, RACERS, buildTrack, fogAt, windZone, gust, windAt, waveAt, waveFront, newCup, scoreCup, cupOrder, N, HALF, WALL, LAPS, wrap, lapOf, LESSONS, tiltSteer } from './sim.js';
+import { createRace, step, threat, TOW, RACERS, buildTrack, fogAt, windZone, gust, windAt, waveAt, waveFront, newCup, scoreCup, cupOrder, N, HALF, WALL, LAPS, wrap, lapOf, LESSONS, tiltSteer, wrongWay } from './sim.js';
 import { LEVELS, CUP } from './levels.js';
 const dt = 1/60, idle = { gas: 0, brake: 0, steer: 0, drift: false, item: false };
 let seed = 1; const rnd = () => (seed = seed*16807 % 2147483647) / 2147483647;
@@ -162,6 +162,12 @@ assert(a.shield > 4, '撞到打滑中的車不應消耗護盾');
   for (const [b, g, a] of [[0, 0, 0], [60, 0, 0], [0, -40, 90], [0, 40, 270], [0, -89, 90], [1, 1, 0]]) near(tiltSteer(b, g, a), 0);
   near(tiltSteer(0, 22, 0), -1); near(tiltSteer(0, -22, 0), 1); near(tiltSteer(22, -0, 90), -1); near(tiltSteer(-22, 0, 90), 1); near(tiltSteer(-22, 0, 270), -1); near(tiltSteer(22, 0, -90), 1);
   near(tiltSteer(22, -60, 90), -1); near(tiltSteer(12.25, 0, 90), -.5); assert(tiltSteer(80, 0, 90) === -1);
+}
+
+// 反方向:每關每一處,順向、橫向和正著倒車都不提醒,掉頭才提醒
+for (const L of LEVELS) {
+  const T = buildTrack(L.ctrl, L.half), Q = { track: T };
+  for (let i = 0; i < N; i++) for (const [d, want] of [[0, false], [1.5, false], [-1.5, false], [2.2, true], [Math.PI, true], [Math.PI*3, true]]) assert.equal(wrongWay(Q, { idx: i, h: T.at(i).h+d, v: -9 }), want);
 }
 
 // 盃賽:四關各一次、積分 10/7/5/3、同分比冠軍數、再同比最後一站
